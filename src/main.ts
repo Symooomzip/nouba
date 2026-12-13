@@ -173,6 +173,9 @@ ${walk ? `<dialog open><h2>${t("walk")}</h2><strong class="number">A${walk}</str
 }
 function render(s: View) {
   if (s.error) {
+    current = undefined;
+    pair = "";
+    walk = 0;
     signal.textContent = "";
     if (["desk", "owner"].includes(role))
       html(
@@ -183,6 +186,18 @@ function render(s: View) {
   }
   const moved = s.slots?.some((n, i) => n && current && current.slots[i] !== n);
   if (role === "room" && moved) notify();
+  const announcement = document.querySelector("footer")!;
+  if (role === "room" && moved)
+    announcement.textContent = s.slots
+      .map((n, i) => (n ? num(n) + " " + t("desk") + " " + (i + 1) : ""))
+      .join(" ");
+  if (role === "ticket")
+    announcement.textContent =
+      s.state === "called"
+        ? t("called") + " " + t("desk") + " " + s.desk
+        : s.ahead === 2
+          ? t("soon")
+          : t(s.state);
   if (
     role === "ticket" &&
     current &&
@@ -190,6 +205,8 @@ function render(s: View) {
       (s.state === "waiting" && s.ahead === 2 && current.ahead !== 2))
   )
     notify(true);
+  if (role === "ticket" && ["waiting", "called"].includes(s.state))
+    save("ticket", token);
   const title = '<div class="shop" dir="auto">' + escape(s.name) + "</div>";
   if (role === "join") {
     if (!s.open || current?.open !== s.open)
@@ -206,7 +223,9 @@ function render(s: View) {
           ? deskView(s, moved)
           : role === "room"
             ? room(s, moved)
-            : ticket(s)),
+            : role === "owner"
+              ? owner(s)
+              : ticket(s)),
     );
   current = s;
 }
@@ -306,7 +325,20 @@ document.body.className = role;
 if (role === "create") create();
 else if (key && ["desk", "room", "join", "ticket", "owner"].includes(role)) {
   if (role === "desk") localStorage.last = key;
-  if (role === "ticket" && /^[a-f0-9]{64}$/.test(token)) save("ticket", token);
+  if (role === "ticket" && /^[a-f0-9]{64}$/.test(token) && !storage("ticket"))
+    save("ticket", token);
   signal.textContent = t("loading");
   live(render, connected);
 } else home();
+function owner(s: View) {
+  const r = s.report!;
+  const row = (a: string, v: string | number) =>
+    "<div><dt>" + t(a) + "</dt><dd>" + v + "</dd></div>";
+  return `<section class="report"><h1>${t("owner")}</h1><p>${t("period")}</p><dl>
+${row("served", r.served)}
+${row("median", r.median === null ? t("nodata") : r.median + " " + t("min"))}
+${row("left", r.left)}
+${row("hours", r.hours.length ? r.hours.map(([h, n]) => "<bdi>" + h + ":00 (" + n + ")</bdi>").join(" · ") : t("nodata"))}
+${row("accuracy", r.scored < 5 ? t("nodata") : Math.round((100 * r.inside) / r.scored) + "% <bdi>(" + r.inside + "/" + r.scored + ")</bdi>")}
+</dl><p>${t("sample")}</p>${link("desk", url("desk"))}</section>`;
+}

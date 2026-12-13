@@ -5,8 +5,19 @@ export const lang = languages.includes(localStorage.lang)
 document.documentElement.lang = lang;
 document.documentElement.dir = lang === "ar" ? "rtl" : "ltr";
 const words: Record<string, string> = {
+  period:
+    "Last 90 days · Casablanca time|90 derniers jours · heure de Casablanca|آخر 90 يوماً بتوقيت الدار البيضاء",
+  served: "Customers served|Clients servis|تمت خدمتهم",
+  median: "Median wait|Attente médiane|وسيط وقت الانتظار",
+  left: "Cancelled or absent|Annulations et absences|الإلغاءات والغياب",
+  hours: "Busiest arrival hours|Heures de forte affluence|ساعات الذروة",
+  accuracy:
+    "Waits inside the first estimate|Attentes dans la première fourchette|انتظار ضمن التقدير الأول",
+  nodata: "Not enough data|Données insuffisantes|البيانات غير كافية",
+  sample:
+    "Peak hours and accuracy need at least five arrivals or measured waits respectively. Pauses do not count.|Les heures de pointe demandent cinq arrivées et la précision cinq attentes mesurées. Les pauses sont exclues.|تتطلب ساعات الذروة خمسة وافدين على الأقل، والدقة خمس حالات انتظار مقاسة. لا تُحسب فترات التوقف.",
   lead: "Take a number.|Prenez un ticket.|خذ رقمك.",
-  tag: "Take your time.|Gardez votre temps.|وخذ راحتك.",
+  tag: "Take your time.|Prenez le temps.|وخذ راحتك.",
   intro:
     "A live queue for your shop. Customers scan a QR code, step out and come back when it’s their turn.|Une file en direct pour votre établissement. Scannez le QR code, sortez et revenez à votre tour.|طابور مباشر لمحلك. يمسح الزبون الرمز ويغادر ثم يعود عندما يحين دوره.",
   create: "Create my queue|Créer ma file|أنشئ طابوري",
@@ -31,7 +42,7 @@ const words: Record<string, string> = {
   ask: "Enter the four digits shown at the desk or on the room screen.|Saisissez les quatre chiffres affichés au guichet ou en salle.|أدخل الأرقام الأربعة الظاهرة على الشاشة أو عند الشباك.",
   desk: "Desk|Guichet|شباك",
   room: "Room screen|Écran de salle|شاشة القاعة",
-  owner: "Daily figures|Statistiques|الإحصائيات",
+  owner: "Queue statistics|Statistiques|الإحصائيات",
   login: "Sign in|Se connecter|دخول",
   credential:
     "PIN or recovery code|PIN ou code de secours|الرمز السري أو رمز الاسترجاع",

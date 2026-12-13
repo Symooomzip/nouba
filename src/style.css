@@ -2,6 +2,13 @@
   box-sizing: border-box;
   min-width: 0;
 }
+footer {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  overflow: hidden;
+}
 :root {
   --ink: #132820;
   --sun: #ffda42;
@@ -344,9 +351,12 @@ canvas {
   left: 0;
   right: 0;
   height: 10px;
-  background:
-    linear-gradient(-45deg, transparent 7px, var(--paper) 0) 0 0/20px 20px,
-    linear-gradient(45deg, transparent 7px, var(--paper) 0) 0 0/20px 20px;
+  background: conic-gradient(
+      from -45deg at 50% 100%,
+      var(--paper) 90deg,
+      transparent 0
+    )
+    0 0/20px 10px;
 }
 .paper:before {
   bottom: 100%;
@@ -556,6 +566,13 @@ body.room main {
   }
 }
 @media (max-width: 800px) {
+  footer {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+    overflow: hidden;
+  }
   :root {
     font-size: 16px;
   }
@@ -643,6 +660,33 @@ body.room main {
     font-size: 1rem;
   }
 }
+[dir="rtl"] .logo {
+  margin-left: auto;
+  margin-right: 0;
+}
+@media (min-width: 801px) {
+  body.room .shop {
+    margin: 0.5rem auto;
+  }
+  main .room {
+    margin: 1rem auto;
+  }
+  .room h1 {
+    font-size: min(4vw, 5.5vh);
+  }
+  .calls .paper:only-child b {
+    font-size: min(20vw, 32vh);
+  }
+  .calls.many b {
+    font-size: min(6.6vw, 12vh);
+  }
+  .calls .paper {
+    padding-block: 1.2rem;
+  }
+  .room .strip {
+    padding-block: 0.45rem;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   * {
     animation: none !important;
@@ -684,4 +728,29 @@ body.room main {
   .poster canvas {
     width: 125mm;
   }
+}
+.report {
+  max-width: 760px;
+  margin: 2rem auto;
+}
+.report dl {
+  border-block: var(--rule);
+}
+.report dl > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 1rem 0;
+  gap: 0.8em;
+  border-bottom: 1px dashed;
+}
+.report dl > div:last-child {
+  border: 0;
+}
+.report dd {
+  font-size: 1.35rem;
+  color: var(--green);
+  font-weight: 800;
+  text-align: end;
+  margin: 0;
 }

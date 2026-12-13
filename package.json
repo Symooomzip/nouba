@@ -4,9 +4,9 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "vitest run tests",
+    "test": "vitest run --dir tests",
     "build": "vite build",
-    "start": "npm run build && wrangler dev --local --ip localhost",
+    "start": "npm run build && wrangler dev --local",
     "check": "tsc",
     "e2e": "playwright test",
     "simulate": "node simulate.ts",
@@ -32,3 +32,4 @@
   },
   "private": true
 }
+

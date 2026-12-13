@@ -1,15 +1,24 @@
+import { stats } from "./owner";
 import { predict, samples } from "./eta";
 import { clock } from "./queue";
 import {
   apply,
   empty,
   check,
-  active,
   type Queue,
   type Action,
   type Ticket,
 } from "./queue";
-import { hash, secret, pin, verify, derive, period, code } from "./security";
+import {
+  hash,
+  secret,
+  pin,
+  verify,
+  derive,
+  period,
+  acceptsCode,
+  code,
+} from "./security";
 type Env = { SHOPS: DurableObjectNamespace; ASSETS: Fetcher };
 const fail = (error: string, status = 400) =>
   Response.json({ error }, { status });
@@ -285,10 +294,18 @@ export class ShopQueue {
       if (["join", "pass", "cancel", "rejoin"].includes(a.action)) {
         check(valid(a.token), "denied");
         const token = hash(a.token);
+        if (a.action === "join" && valid(a.browser)) {
+          const browser = hash(a.browser);
+          if (
+            Object.values(q.tickets).some(
+              (x) => x.token === token && x.browser === browser,
+            )
+          )
+            return { response: Response.json({ duplicate: true }) };
+        }
         if (a.action === "join") {
           check(
-            typeof a.code === "string" &&
-              [code(s.key, now), code(s.key, now - period)].includes(a.code),
+            typeof a.code === "string" && acceptsCode(s.key, now, a.code),
             "expired",
           );
           check(
@@ -328,6 +345,7 @@ export class ShopQueue {
               now,
             );
             if (a.action === "close") {
+              this.cache = undefined;
               delete s.undo;
               for (const {
                 arrival,
@@ -368,7 +386,7 @@ export class ShopQueue {
     this.forecast(s, now);
     this.write("shop", s);
     this.write(receipt, true, now + 90 * day);
-    if (login || s.sessions[session] > now)
+    if (login || (s.sessions[session] > now && deskActions.includes(a.action)))
       Object.assign(out, this.view(s, { role: "desk", auth: session }, now));
     return { s, response: Response.json(out, { headers }) };
   }
@@ -400,9 +418,27 @@ export class ShopQueue {
       ? s.room === p.auth
       : p.role === "join" || p.role === "ticket" || s.sessions[p.auth] > now;
   }
+  private cache?: { rows: Ticket[]; until: number };
+  archived(now: number) {
+    if (!this.cache || this.cache.until <= now) {
+      const rows = this.ctx.storage.sql
+        .exec("SELECT v FROM timings WHERE at>? ORDER BY at", now - 90 * day)
+        .toArray()
+        .map((r) => JSON.parse(String(r.v)) as Ticket);
+      this.cache = { rows, until: (rows[0]?.arrival ?? now) + 90 * day };
+    }
+    return this.cache.rows;
+  }
   view(s: Shop, p: Peer, now: number) {
     const { q, name } = s;
     const base = { name, open: q.open, paused: !!q.paused };
+    if (p.role === "owner") {
+      const records = this.archived(now);
+      return {
+        ...base,
+        report: stats([...records, ...Object.values(q.tickets)]),
+      };
+    }
     if (p.role === "join") return base;
     if (p.role === "ticket") {
       const t = Object.values(q.tickets).find((x) => x.token === p.auth);
@@ -459,6 +495,15 @@ export class ShopQueue {
       .getWebSockets()
       .some((w) => ["desk", "room"].includes(w.deserializeAttachment()?.role));
     const next = Math.min(
+      s.undo ? s.undo.until + 1 : Infinity,
+      ...Object.values(s.q.tickets)
+        .filter(
+          (t) =>
+            t.state === "no_show" &&
+            !t.rejoined &&
+            t.missedAt! + 1800000 >= now,
+        )
+        .map((t) => t.missedAt! + 1800001),
       live ? (Math.floor(now / period) + 1) * period : now + day,
       Number(
         this.ctx.storage.sql.exec("SELECT min(at) AS oldest FROM timings").one()

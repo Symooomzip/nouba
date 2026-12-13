@@ -117,6 +117,7 @@ test("restart, concurrency, undo, auth and limits", async () => {
     (await send("join", { ...args, token: "d".repeat(64), code: paused.code }))
       .error,
   ).toBe("active");
+  expect((await send("undo")).error).toBe("stale");
   await send("close");
   expect((await send("undo")).error).toBe("stale");
   await send("open");

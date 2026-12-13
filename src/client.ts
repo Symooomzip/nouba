@@ -1,4 +1,5 @@
 export type View = {
+  report?: import("./owner").Report;
   name: string;
   day: number;
   open: boolean;
@@ -78,7 +79,11 @@ export function live(
     denied = false;
   function connect() {
     clearTimeout(timer);
-    if (denied || !navigator.onLine || (ws && ws.readyState < 2)) return;
+    if (!navigator.onLine) {
+      connection(false);
+      return;
+    }
+    if (denied || (ws && ws.readyState < 2)) return;
     const sock = (ws = new WebSocket(
       location.origin.replace(/^http/, "ws") + "/api/" + shop,
       [

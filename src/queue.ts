@@ -117,7 +117,8 @@ export function apply(q: Queue, a: Action, now: number) {
     case "next":
     case "absent": {
       check(!q.paused, "paused");
-      const i = (a.desk ?? 0) - 1;
+      check(typeof a.desk === "number" && Number.isInteger(a.desk));
+      const i = a.desk - 1;
       check(
         Number.isInteger(i) &&
           i >= 0 &&

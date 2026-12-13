@@ -18,6 +18,9 @@ export const verify = (s: string, salt: string, expected: string) =>
   timingSafeEqual(Buffer.from(derive(s, salt)), Buffer.from(expected));
 export const pin = () => String(randomInt(100000, 1000000));
 export const period = 300000;
+export function acceptsCode(key: string, now: number, input: string) {
+  return input === code(key, now) || input === code(key, now - period);
+}
 export function code(key: string, now: number) {
   return String(
     createHmac("sha256", key)
