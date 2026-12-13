@@ -28,7 +28,8 @@ export const storage = (k: string) => localStorage.getItem(shop + k) || "";
 export function save(k: string, v: string) {
   localStorage.setItem(shop + k, v);
 }
-export const token = fragment || storage(role);
+export const token =
+  fragment || storage(role) || (role === "ticket" ? storage("pending") : "");
 export async function command(
   action: string,
   fields: Record<string, unknown> = {},
@@ -39,7 +40,7 @@ export async function command(
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(12000),
+    signal: AbortSignal.timeout(45000),
   });
   const data = (await res.json()) as View & {
     room?: string;
@@ -54,7 +55,15 @@ export async function join(code: string) {
   if (!storage("browser")) save("browser", random());
   const next = storage("pending") || random();
   save("pending", next);
-  await command("join", { code, browser: storage("browser"), token: next });
+  try {
+    await command("join", { code, browser: storage("browser"), token: next });
+  } catch (e) {
+    if (e instanceof Error && e.message === "active" && storage("ticket")) {
+      location.href = "/ticket/" + shop;
+      return;
+    }
+    throw e;
+  }
   save("ticket", next);
   save("pending", "");
   location.href = "/ticket/" + shop + "#" + next;

@@ -1,72 +1,312 @@
-import { role, shop, command, join, live, token, type View } from "./client";
-const main = document.querySelector("main")!;
-let online = false;
-function button(a: string, fn: () => Promise<unknown>) {
-  const b = document.createElement("button");
-  b.textContent = a;
-  b.onclick = () => {
-    b.disabled = true;
-    fn()
-      .catch((e) => alert(e.message))
-      .finally(() => (b.disabled = false));
-  };
-  main.appendChild(b);
+import "@fontsource-variable/archivo";
+import "@fontsource-variable/noto-sans-arabic";
+import "./style.css";
+import QR from "qrcode";
+import {
+  role,
+  shop,
+  command,
+  join,
+  live,
+  token,
+  fragment,
+  save,
+  storage,
+  type View,
+} from "./client";
+import { t, lang, languages } from "./lang";
+import { art, mark } from "./art";
+const main = document.querySelector("main")!,
+  statusBar = document.querySelector("aside")!,
+  header = document.querySelector("header")!;
+const valid = /^[a-f0-9]{32}$/;
+const key = valid.test(shop) ? shop : "";
+const last = valid.test(localStorage.last) ? localStorage.last : "";
+const escape = (s: string) =>
+  s
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+const url = (page: string) => "/" + page + "/" + key;
+const num = (n: number) => (n ? "A" + n : "—");
+const link = (a: string, path: string, style = "") =>
+  `<a class="${style}" href="${escape(path)}">${t(a)}</a>`;
+const button = (a: string, style = "", disabled = false) =>
+  `<button data-action="${a}" class="${style}" ${disabled ? "disabled" : ""}>${t(a)}</button>`;
+const submit = (a: string) =>
+  `<button class="primary">${t(a)} <span>→</span></button>`;
+const input = (a: string, attrs = "") =>
+  `<label>${t(a)}<input required name="${a}" ${attrs}></label>`;
+const poster = (id: string) =>
+  `<section class="poster"><strong>Nouba</strong><h2>${t("poster")}</h2><canvas data-qr="/join/${id}"></canvas><p>${t("ask")}</p></section>`;
+let current: View | undefined,
+  online = !key,
+  busy = false,
+  desk = Number(storage("desk")) || 1,
+  pair = "",
+  walk = 0,
+  ctx: AudioContext | undefined;
+const sound = () => button(ctx ? "enabled" : "sound", "sound", !!ctx);
+const notify = (vibrate = false) => {
+  if (ctx)
+    for (const [i, f] of [660, 880].entries()) {
+      const o = ctx.createOscillator(),
+        g = ctx.createGain(),
+        start = ctx.currentTime + i * 0.19;
+      o.frequency.value = f;
+      g.gain.setValueAtTime(0.18, start);
+      g.gain.exponentialRampToValueAtTime(0.001, start + 0.48);
+      o.connect(g);
+      g.connect(ctx.destination);
+      o.start(start);
+      o.stop(start + 0.5);
+    }
+  if (vibrate) navigator.vibrate?.([200, 120, 200]);
+};
+async function wake() {
+  if (document.visibilityState === "visible" && navigator.wakeLock)
+    try {
+      await navigator.wakeLock.request("screen");
+    } catch {}
 }
-if (!shop)
-  button("create", async () => {
-    const r = await command("create", {
-      name: prompt("Name"),
-      type: "barber",
-      count: 1,
-      minutes: 10,
+if (["ticket", "room"].includes(role)) {
+  void wake();
+  document.addEventListener("visibilitychange", wake);
+}
+header.innerHTML = `<a href="/" class="logo" dir="ltr">${mark}Nouba</a><nav dir="ltr">${languages.map((l, i) => `<button lang="${l}" aria-pressed="${lang === l}" data-lang="${l}">${["EN", "FR", "العربية"][i]}</button>`).join("")}</nav><div id="signal"></div>`;
+header.onclick = (e) => {
+  const l = (e.target as HTMLElement).closest("button")?.dataset.lang;
+  if (l) {
+    localStorage.lang = l;
+    location.reload();
+  }
+};
+const signal = document.querySelector("#signal")!;
+function connected(on: boolean) {
+  online = on;
+  signal.className = on ? "ok" : "off";
+  signal.textContent = t(on ? "live" : "offline");
+  lock();
+}
+function lock() {
+  const submitButton = main.querySelector<HTMLButtonElement>("form button");
+  if (submitButton)
+    submitButton.disabled = busy || (role === "join" && !online);
+  for (const b of main.querySelectorAll<HTMLButtonElement>(
+    "button[data-action]",
+  )) {
+    if (
+      ["login", "print", "sound", "enabled", "dismiss"].includes(
+        b.dataset.action!,
+      )
+    )
+      continue;
+    if (!online || busy) {
+      if (!b.disabled) b.dataset.lock = "1";
+      b.disabled = true;
+    } else if (b.dataset.lock) {
+      b.disabled = false;
+      delete b.dataset.lock;
+    }
+  }
+}
+function html(body: string) {
+  const focus = (document.activeElement as HTMLElement)?.dataset.action;
+  main.innerHTML = body;
+  if (focus)
+    main
+      .querySelector<HTMLButtonElement>('[data-action="' + focus + '"]')
+      ?.focus({ preventScroll: true });
+  for (const c of main.querySelectorAll<HTMLCanvasElement>("canvas"))
+    void QR.toCanvas(c, location.origin + c.dataset.qr, {
+      width: 440,
+      margin: 3,
+      color: { dark: "#132820" },
     });
-    alert(r.pin + " " + r.recovery);
-    location.href = "/desk/" + r.key;
-  });
-else
-  live(render, (on) => {
-    online = on;
-    document.querySelector("aside")!.textContent = on
-      ? ""
-      : "Offline, last update";
-    for (const b of document.querySelectorAll("button")) b.disabled = !on;
-  });
+  lock();
+}
+function credentials(r: { key: string; pin?: string; recovery?: string }) {
+  localStorage.last = r.key;
+  html(
+    `<div class="setup"><section><h1>${t("ready")}</h1><p>${t("once")}</p><p>${t("pin")}<b class="pin" dir="ltr">${r.pin}</b></p><p>${t("backup")}<code dir="ltr">${r.recovery}</code></p>${link("desk", "/desk/" + r.key, "primary")} ${button("print")}</section>${poster(r.key)}</div>`,
+  );
+}
+function home() {
+  document.body.className = "home";
+  html(
+    `<section class="hero"><div><h1>${t("lead")}<br><em>${t("tag")}</em></h1><p>${t("intro")}</p><a class="primary" href="/create">${t("create")} <span>→</span></a>${last ? link("manage", "/desk/" + last, "manage") : ""}</div>${art}</section><div class="steps">${["scan", "track", "return"].map((a, i) => `<div><b>0${i + 1}</b>${t(a)}</div>`).join("")}</div>`,
+  );
+}
+function create() {
+  html(
+    `<form class="sheet"><h1>${t("create")}</h1>${input("name", 'maxlength="60" autocomplete="organization"')}<label>${t("type")}<select name="type">${["barber", "clinic", "office", "other"].map((x) => '<option value="' + x + '">' + t(x) + "</option>").join("")}</select></label>${input("minutes", 'type="number" min="1" max="180" value="15"')}${input("desks", 'type="number" min="1" max="5" value="1"')}${submit("create")}</form>`,
+  );
+}
+const strip = (s: View, moved: boolean) =>
+  `<div class="strip"><strong>${t("up")}</strong><div class="${moved ? "advance" : ""}" dir="ltr">${s.line.map((n) => "<b>" + num(n) + "</b>").join("") || t("empty")}</div></div>`;
+function room(s: View, moved: boolean) {
+  return `<div class="room"><section><h1>${s.open ? (s.paused ? t("paused") : t("now")) : t("closed")}</h1><div class="calls ${s.slots.length > 2 ? "many" : ""}" aria-live="assertive">${s.slots.map((n, i) => `<div class="paper ${moved && n && current?.slots[i] !== n ? "burst" : ""}"><span>${t("desk")} ${i + 1}</span><b dir="ltr">${num(n)}</b></div>`).join("")}</div>${strip(s, moved)}</section><section class="qr"><h2>${t("poster")}</h2><canvas data-qr="${url("join")}#${s.code}"></canvas><div>${t("code")} <b dir="ltr">${s.code}</b></div>${sound()}</section></div>`;
+}
+function ticket(s: View) {
+  const called = s.state === "called",
+    waiting = s.state === "waiting";
+  const label = called
+    ? "called"
+    : waiting && s.paused
+      ? "paused"
+      : waiting && s.ahead <= 2
+        ? "soon"
+        : s.state;
+  return `<section class="ticket"><div class="paper ${called ? "called" : ""} ${called && current?.state !== "called" ? "burst" : ""}"><h1 aria-live="assertive">${t(label)}</h1><b class="number" dir="ltr">${num(s.n)}</b>
+${waiting ? `<div class="stats"><div>${t("ahead")}<strong>${s.ahead}</strong></div><div>${t("wait")}<strong>${s.paused ? t("paused") : "<bdi>" + (s.range?.join("–") ?? "—") + "</bdi> " + t("min")}</strong>${!s.paused && s.learning ? t("learning") : ""}</div></div>` : called ? `<h2>${t("desk")} ${s.desk}</h2>` : ""}</div>
+${waiting || called ? `<p>${t("keep")}</p>${sound()}` : ""}
+${waiting ? button("pass", "", !s.pass) + button("cancel", "plain") : s.rejoin ? button("rejoin", "primary") : !called && s.open ? link("again", url("join"), "primary") : ""}</section>`;
+}
+function deskView(s: View, moved: boolean) {
+  return `<div class="desk"><section><div class="row"><label>${t("desk")} <select id="desk">${s.slots.map((_, i) => `<option ${i + 1 === desk ? "selected" : ""}>${i + 1}</option>`).join("")}</select></label><div>${t("code")} <b dir="ltr" id="code">${s.code}</b></div></div>
+<div class="counter" aria-live="polite">${t(s.open ? (s.paused ? "paused" : "now") : "closed")}<strong dir="ltr">${num(s.slots[desk - 1])}</strong></div>
+${s.open ? button("next", "big", s.paused || (!s.total && !s.slots[desk - 1])) + `<div class="actions">${button("absent", "", s.paused || !s.slots[desk - 1])}${button("add")}${button(s.paused ? "resume" : "pause")}${button("undo", "", !s.undo)}</div>` : button("open", "big")}</section>
+<section><h2>${t("waiting")} · ${s.total}</h2>${strip(s, moved)}<div class="tools">${link("owner", url("owner"))}${button("print")}${button("pair")}${s.paired ? button("unpair") : ""}${button("logout")}${s.open ? button("close", "plain") : ""}</div>
+${pair && s.paired ? `<a class="private" href="${pair}" target="_blank" rel="noreferrer">${pair}</a>` : ""}</section></div>${poster(key)}
+${walk ? `<dialog open><h2>${t("walk")}</h2><strong class="number">A${walk}</strong>${button("dismiss")}</dialog>` : ""}`;
+}
 function render(s: View) {
-  main.textContent = JSON.stringify(s);
   if (s.error) {
-    if (role === "desk")
-      button("login", async () => {
-        await command("login", { credential: prompt("PIN") });
-        location.reload();
-      });
+    signal.textContent = "";
+    if (["desk", "owner"].includes(role))
+      html(
+        `<form class="sheet"><h1>${t("login")}</h1>${input("credential", 'type="password" maxlength="32" autocomplete="current-password"')}${submit("login")}</form>`,
+      );
+    else html(t("denied"));
     return;
   }
-  if (role === "join") button("join", () => join(prompt("Code") || ""));
-  for (const action of role === "desk"
-    ? [
-        "open",
-        "next",
-        "absent",
-        "add",
-        "pause",
-        "resume",
-        "undo",
-        "close",
-        "pair",
-        "unpair",
-        "logout",
-      ]
-    : role === "ticket"
-      ? ["pass", "cancel", "rejoin"]
-      : [])
-    button(action, async () => {
-      if (!online) return;
-      const r = await command(action, {
-        day: s.day,
-        desk: 1,
-        current: s.slots?.[0],
-        token,
-      });
-      if (r.room) alert(location.origin + "/room/" + shop + "#" + r.room);
-    });
+  const moved = s.slots?.some((n, i) => n && current && current.slots[i] !== n);
+  if (role === "room" && moved) notify();
+  if (
+    role === "ticket" &&
+    current &&
+    ((s.state === "called" && current.state !== "called") ||
+      (s.state === "waiting" && s.ahead === 2 && current.ahead !== 2))
+  )
+    notify(true);
+  const title = '<div class="shop" dir="auto">' + escape(s.name) + "</div>";
+  if (role === "join") {
+    if (!s.open || current?.open !== s.open)
+      html(
+        title +
+          (s.open
+            ? `<form class="sheet"><h1>${t("join")}</h1><p>${t("ask")}</p>${input("code", 'inputmode="numeric" pattern="[0-9]{4}" maxlength="4" value="' + (/^\d{4}$/.test(fragment) ? fragment : "") + '"')}${submit("join")}${storage("ticket") || storage("pending") ? link("ticket", url("ticket")) : ""}</form>`
+            : "<h1>" + t("closed") + "</h1>"),
+      );
+  } else
+    html(
+      title +
+        (role === "desk"
+          ? deskView(s, moved)
+          : role === "room"
+            ? room(s, moved)
+            : ticket(s)),
+    );
+  current = s;
 }
+main.onchange = (e) => {
+  const el = e.target as HTMLSelectElement;
+  if (el.id === "desk") {
+    desk = Number(el.value);
+    save("desk", el.value);
+    render(current!);
+  }
+};
+async function run(fn: () => Promise<void>) {
+  if (busy) return;
+  busy = true;
+  lock();
+  statusBar.textContent = "";
+  try {
+    await fn();
+  } catch (e) {
+    const error = e instanceof Error ? e.message : "invalid";
+    statusBar.textContent = t(error);
+    if (error === "stale") location.reload();
+  } finally {
+    busy = false;
+    lock();
+  }
+}
+main.onsubmit = (e) => {
+  e.preventDefault();
+  const data = Object.fromEntries(
+    new FormData(e.target as HTMLFormElement),
+  ) as Record<string, string>;
+  void run(async () => {
+    if (role === "create")
+      credentials(
+        await command("create", {
+          name: data.name,
+          type: data.type,
+          minutes: Number(data.minutes),
+          count: Number(data.desks),
+        }),
+      );
+    else if (role === "join") {
+      if (online) await join(data.code);
+    } else {
+      const r = await command("login", data);
+      if (r.pin) credentials(r);
+      else location.reload();
+    }
+  });
+};
+main.onclick = (e) => {
+  const el = (e.target as HTMLElement).closest("button");
+  const a = el?.dataset.action;
+  if (a === "next" && (e as MouseEvent).detail > 1) return;
+  if (!a || el?.disabled) return;
+  if (a === "print") {
+    window.print();
+    return;
+  }
+  if (a === "sound") {
+    if (window.AudioContext) {
+      ctx = new AudioContext();
+      void ctx.resume();
+      notify();
+      render(current!);
+    }
+    return;
+  }
+  if (a === "dismiss") {
+    walk = 0;
+    render(current!);
+    return;
+  }
+  if (
+    !online ||
+    !current ||
+    (a === "close" && !confirm(t("confirm"))) ||
+    (a === "cancel" && !confirm(t("cancel") + "?"))
+  )
+    return;
+  const s = current;
+  void run(async () => {
+    const r = await command(a, {
+      day: s.day,
+      desk,
+      current: s.slots?.[desk - 1],
+      token: role === "ticket" ? token : undefined,
+    });
+    if (a === "pair") pair = location.origin + url("room") + "#" + r.room;
+    if (a === "unpair") pair = "";
+    if (r.number) walk = r.number;
+    if (["pair", "unpair", "add"].includes(a)) render(current!);
+  });
+};
+document.body.className = role;
+if (role === "create") create();
+else if (key && ["desk", "room", "join", "ticket", "owner"].includes(role)) {
+  if (role === "desk") localStorage.last = key;
+  if (role === "ticket" && /^[a-f0-9]{64}$/.test(token)) save("ticket", token);
+  signal.textContent = t("loading");
+  live(render, connected);
+} else home();
