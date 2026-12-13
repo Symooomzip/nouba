@@ -9,7 +9,8 @@
     "start": "npm run build && wrangler dev --local --ip localhost",
     "check": "tsc",
     "e2e": "playwright test",
-    "simulate": "node simulate.ts"
+    "simulate": "node simulate.ts",
+    "pretest": "npm run build"
   },
   "keywords": [],
   "author": "",
