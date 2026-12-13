@@ -138,6 +138,13 @@ const limits = {
   pins: 6, // wrong PINs per address, every five minutes
   allPins: 60, // wrong PINs per shop, from all addresses together
 };
+function hasSpace(q: Queue, addressHash: string) {
+  return (
+    Object.values(q.tickets).filter(
+      (t) => t.from === addressHash && ["waiting", "called"].includes(t.state),
+    ).length < limits.held
+  );
+}
 export class ShopQueue {
   constructor(
     private ctx: DurableObjectState,
@@ -206,37 +213,38 @@ export class ShopQueue {
     if (!this.limit("connect", 20, period, now)) return fail("limited", 429);
     check(typeof a.code === "string" && /^\d{6}$/.test(a.code), "tvcode");
     const tv = this.env.SHOPS.get(this.env.SHOPS.idFromName("tv-" + a.code));
-    // Look first: pairing replaces the old screen, so a typing mistake must not.
-    const found = await tv.fetch(internal + "waiting");
-    check(found.ok, "tvcode");
-    const result = this.ctx.storage.transactionSync(() =>
-      this.command(
-        { ...a, action: "pair" },
-        this.read<Shop>("shop"),
-        session,
-        now,
-        path,
-      ),
-    );
-    const { room } = await result.response.json<{ room?: string }>();
-    if (!room) return Response.json({ duplicate: true });
-    this.broadcast(result.s!);
-    this.schedule(result.s!);
-    const sent = await tv.fetch(internal + "deliver", {
-      method: "POST",
-      body: JSON.stringify({ key: path.slice(5), room }),
+    const receipt = "cmd" + a.id;
+    if (this.read(receipt)) return Response.json({ duplicate: true });
+    const room = secret();
+    // A successful send can immediately trigger a room handshake. Hold that
+    // handshake until the credential commits, without revoking on failed delivery.
+    const delivered = await this.ctx.blockConcurrencyWhile(async () => {
+      const sent = await tv
+        .fetch(internal + "deliver", {
+          method: "POST",
+          body: JSON.stringify({ key: path.slice(5), room }),
+        })
+        .catch(() => null);
+      if (!sent?.ok) return false;
+      this.ctx.storage.transactionSync(() => {
+        s.room = hash(room);
+        this.write("shop", s);
+        this.write(receipt, true, now + 90 * day);
+      });
+      return true;
     });
-    check(sent.ok, "tvcode");
+    check(delivered, "tvcode");
+    this.broadcast(s);
+    this.schedule(s);
     return Response.json({});
   }
   async fetch(req: Request) {
     try {
-      if (req.url === internal + "waiting")
-        return this.waiting() ? Response.json({}) : fail("missing", 404);
       if (req.url === internal + "deliver") {
+        const message = await req.text();
         const ws = this.waiting();
         if (!ws) return fail("missing", 404);
-        ws.send(await req.text());
+        ws.send(message);
         ws.close(1000);
         return Response.json({});
       }
@@ -447,9 +455,7 @@ export class ShopQueue {
               !Object.values(q.tickets).some((t) => t.token === token),
           );
           check(
-            Object.values(q.tickets).filter(
-              (t) => t.from === from && ["waiting", "called"].includes(t.state),
-            ).length < limits.held &&
+            hasSpace(q, from) &&
               this.limit("tickets" + from, limits.tickets, period, now),
             "crowded",
           );
@@ -463,6 +469,8 @@ export class ShopQueue {
             (t) => t.token === token,
           );
           check(ticket, "denied");
+          if (a.action === "rejoin" && ticket.from)
+            check(hasSpace(q, ticket.from), "crowded");
           apply(q, { action: a.action, n: ticket.n }, now);
         }
         delete s.undo;
@@ -472,6 +480,7 @@ export class ShopQueue {
           const token = secret();
           s.room = hash(token);
           out.room = token;
+          out.roomVersion = s.room.slice(0, 16);
         } else if (a.action === "unpair") delete s.room;
         else if (a.action === "logout") s.sessions = {};
         else {
@@ -621,6 +630,7 @@ export class ShopQueue {
       total: q.line.length,
       undo: !!s.undo && s.undo.until >= now,
       paired: !!s.room,
+      roomVersion: s.room?.slice(0, 16),
     };
   }
   send(ws: WebSocket, s: Shop, now: number) {

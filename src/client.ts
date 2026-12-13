@@ -11,6 +11,7 @@ export type View = {
   total: number;
   undo: boolean;
   paired: boolean;
+  roomVersion?: string;
   n: number;
   state: string;
   desk: number;

@@ -1,9 +1,17 @@
-import { test, expect, afterAll, beforeAll } from "vitest";
+import { test, expect, afterAll, beforeAll, beforeEach } from "vitest";
 import { randomUUID, randomBytes } from "node:crypto";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { server } from "./server";
+import { period } from "../src/security";
+import { setTimeout as sleep } from "node:timers/promises";
+// These integration assertions compare counts within one fixed period. Give
+// each test its full timeout before the next server-side reset.
+beforeEach(async ({ task }) => {
+  const left = period - (Date.now() % period);
+  if (left < task.timeout + 1000) await sleep(left + 100);
+}, 125000);
 const { boot, stop } = server(8977, mkdtempSync(join(tmpdir(), "nouba-")));
 beforeAll(boot, 60000);
 afterAll(stop);

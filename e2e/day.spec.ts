@@ -162,9 +162,15 @@ test("full day with three browsers, paired screen, outages and RTL", async ({
   await tv.reload();
   await expect(tv.locator(".tv .pin")).toHaveText(/^\d{6}$/);
   await snap(tv, "tv-ar-mobile", 320);
+  await action(d, "pair").click();
+  await expect(d.locator(".private")).toBeVisible();
+  await action(extra, "pair").click();
+  await expect(extra.locator(".private")).toBeVisible();
   typed = await tv.locator(".tv .pin").innerText();
   await action(d, "connect").click();
   await expect(tv.locator(".calls")).toBeVisible();
+  await expect(d.locator(".private")).toHaveCount(0, { timeout: 3000 });
+  await expect(extra.locator(".private")).toHaveCount(0, { timeout: 3000 });
   // Switched off at night: the short address finds the shop again.
   await tv.goto("/tv");
   await expect(tv.locator(".calls")).toBeVisible();

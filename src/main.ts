@@ -46,6 +46,7 @@ let current: View | undefined,
   busy = false,
   desk = Number(storage("desk")) || 1,
   pair = "",
+  pairVersion: string | undefined,
   walk = 0,
   scanned = /^[a-f0-9]{32}$/.test(fragment) ? fragment : "",
   shown: View | undefined,
@@ -171,7 +172,7 @@ function deskView(s: View, moved: boolean) {
 <div class="counter" aria-live="polite">${t(s.open ? (s.paused ? "paused" : "now") : "closed")}<strong dir="ltr">${num(s.slots[desk - 1])}</strong></div>
 ${s.open ? button("next", "big", s.paused || (!s.total && !s.slots[desk - 1])) + `<div class="actions">${button("absent", "", s.paused || !s.slots[desk - 1])}${button("add")}${button(s.paused ? "resume" : "pause")}${button("undo", "", !s.undo)}</div>` : button("open", "big")}</section>
 <section><h2>${t("waiting")} · ${s.total}</h2>${strip(s, moved, true)}<div class="tools">${link("owner", url("owner"))}${button("print")}${button("connect")}${button("pair")}${s.paired ? button("unpair") : ""}${button("logout")}${s.open ? button("close", "plain") : ""}</div>
-${pair && s.paired ? `<a class="private" href="${pair}" target="_blank" rel="noreferrer">${pair}</a>` : ""}</section></div>${poster(key)}
+${pair && s.paired && pairVersion === s.roomVersion ? `<a class="private" href="${pair}" target="_blank" rel="noreferrer">${pair}</a>` : ""}</section></div>${poster(key)}
 ${walk ? `<dialog open><h2>${t("walk")}</h2><strong class="number">A${walk}</strong>${button("dismiss")}</dialog>` : ""}`;
 }
 function render(s: View) {
@@ -345,10 +346,13 @@ main.onclick = (e) => {
       code: number,
     });
     if (a === "connect") statusBar.textContent = t("tvdone");
-    if (a === "pair") pair = location.origin + url("room") + "#" + r.room;
-    if (a === "unpair") pair = "";
+    if (a === "pair") {
+      pair = location.origin + url("room") + "#" + r.room;
+      pairVersion = r.roomVersion;
+    }
+    if (a === "unpair" || a === "connect") pair = "";
     if (r.number) walk = r.number;
-    if (["pair", "unpair", "add"].includes(a)) render(current!);
+    if (["pair", "unpair", "connect", "add"].includes(a)) render(current!);
   });
 };
 document.body.className = role;
