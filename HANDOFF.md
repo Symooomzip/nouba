@@ -24,6 +24,20 @@ One Worker serves the built site and API. Each shop has its own SQLite Durable O
 - Inspected real screenshots of the desk, room, ticket and owner pages on phone and desktop in each language. The screenshots are from a local test shop.
 - Simulated 2,100 days with 69,527 served customers. Mean absolute error was 11.08 minutes versus 14.49 for the baseline. Coverage was 53.95%. These are synthetic results only.
 
+## Changes after the first handoff
+
+Five problems found in an outside review were fixed, each with a test that failed before the fix.
+
+1. Wrong room codes blocked joining for the whole shop. Limits now apply to the address that makes mistakes, codes have six digits and the room QR uses an unguessable secret.
+2. One device could take unlimited tickets. Tickets are limited per address and staff can remove a waiting number, with undo.
+3. Six wrong PINs locked out staff everywhere. They now pause only one address.
+4. The private room link was too long to type on a TV. Open /tv and connect it with a six-digit code.
+5. Closing the day counted the customer being served as left. They now count as served.
+
+Vitest passes 38 tests in six files. The browser test also covers the TV, removal with undo and an expired scan. Not verified: a real TV, real shared Wi-Fi, and these limits on deployed Cloudflare.
+
+The earlier sections describe the first version. The project now lives in D:\nouba, where node_modules is a junction to D:\Nouba-local-9cea7766\node_modules.
+
 ## Repeat checks
 
 ```powershell

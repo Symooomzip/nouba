@@ -3,50 +3,10 @@ import { test, expect, afterAll } from "vitest";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { spawn, type ChildProcess } from "node:child_process";
-import { once } from "node:events";
+import { join } from "node:path";
+import { server } from "./server";
 const dir = mkdtempSync(join(tmpdir(), "nouba-"));
-let proc: ChildProcess;
-async function boot() {
-  proc = spawn(
-    process.execPath,
-    [
-      resolve("node_modules/wrangler/wrangler-dist/cli.js"),
-      "dev",
-      "--local",
-      "--port",
-      "8976",
-      "--persist-to",
-      dir,
-      "--inspector-port",
-      "0",
-    ],
-    {
-      env: {
-        ...process.env,
-        WRANGLER_SEND_METRICS: "false",
-        CI: "true",
-        WRANGLER_HIDE_BANNER: "true",
-      },
-      windowsHide: true,
-    },
-  );
-  proc.stderr?.on("data", (b) => console.warn(String(b)));
-  await new Promise<void>((ok, fail) => {
-    proc.stdout?.on("data", (b) => {
-      if (String(b).includes("Ready on")) ok();
-    });
-    proc.once("exit", () => fail(Error("worker stopped")));
-  });
-}
-async function stop() {
-  if (proc?.exitCode === null && !proc.killed) {
-    const done = once(proc, "exit");
-    proc.kill();
-    await done;
-  }
-}
+const { boot, stop } = server(8976, dir);
 afterAll(stop);
 const origin = "http://127.0.0.1:8976",
   url = origin + "/api/" + randomUUID().replaceAll("-", "");

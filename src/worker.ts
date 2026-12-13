@@ -1,3 +1,4 @@
+import { randomInt } from "node:crypto";
 import { stats } from "./owner";
 import { predict, samples } from "./eta";
 import { clock } from "./queue";
@@ -18,8 +19,14 @@ import {
   period,
   acceptsCode,
   code,
+  scan,
+  scans,
+  network,
 } from "./security";
 type Env = { SHOPS: DurableObjectNamespace; ASSETS: Fetcher };
+const internal = "https://internal/";
+const address = (req: Request) =>
+  network(req.headers.get("CF-Connecting-IP") || "local");
 const fail = (error: string, status = 400) =>
   Response.json({ error }, { status });
 export default {
@@ -40,8 +47,20 @@ export default {
     }
     if (req.headers.get("Origin") !== url.origin) return fail("denied", 403);
     const key = url.pathname.slice(5);
-    if (!/^[a-f0-9]{32}$/.test(key)) return fail("missing", 404);
     const stub = (name: string) => env.SHOPS.get(env.SHOPS.idFromName(name));
+    const limit = (kind: string) =>
+      stub("limit-" + hash(address(req))).fetch(internal + kind, {
+        method: "POST",
+      });
+    if (key === "tv" && req.headers.get("Upgrade") === "websocket") {
+      const res = await limit("tv");
+      if (!res.ok) return res;
+      const number = String(randomInt(1000000)).padStart(6, "0");
+      const headers = new Headers(req.headers);
+      headers.set("X-Pairing", number);
+      return stub("tv-" + number).fetch(new Request(req, { headers }));
+    }
+    if (!/^[a-f0-9]{32}$/.test(key)) return fail("missing", 404);
     if (req.method === "POST") {
       if (
         req.headers.get("content-type") !== "application/json" ||
@@ -60,9 +79,7 @@ export default {
       )
         return fail("invalid");
       if (a.action === "create") {
-        const res = await stub(
-          "limit-" + hash(req.headers.get("CF-Connecting-IP") || "local"),
-        ).fetch("https://internal/limit", { method: "POST" });
+        const res = await limit("create");
         if (!res.ok) return res;
       }
     } else if (req.headers.get("Upgrade") !== "websocket")
@@ -100,7 +117,7 @@ type Shop = {
   ranges?: number[][];
   learning?: boolean;
 };
-type Peer = { role: string; auth: string };
+type Peer = { role: string; auth: string; until?: number };
 const day = 86400000;
 const deskActions = [
   "open",
@@ -111,9 +128,21 @@ const deskActions = [
   "absent",
   "add",
   "undo",
+  "remove",
 ];
+const pairing = 600000;
+const limits = {
+  codes: 20, // wrong typed room codes per address, every five minutes
+  tickets: 10, // new tickets per address, every five minutes
+  held: 20, // unfinished tickets per address
+  pins: 6, // wrong PINs per address, every five minutes
+  allPins: 60, // wrong PINs per shop, from all addresses together
+};
 export class ShopQueue {
-  constructor(private ctx: DurableObjectState) {
+  constructor(
+    private ctx: DurableObjectState,
+    private env: Env,
+  ) {
     ctx.storage.sql.exec(
       "CREATE TABLE IF NOT EXISTS data(k TEXT PRIMARY KEY,v TEXT,expires INTEGER); CREATE INDEX IF NOT EXISTS expiry ON data(expires);CREATE TABLE IF NOT EXISTS timings(at INTEGER,v TEXT);CREATE INDEX IF NOT EXISTS arrival ON timings(at)",
     );
@@ -132,20 +161,99 @@ export class ShopQueue {
       expires,
     );
   }
+  count(key: string, span: number, now: number) {
+    return this.read<number>(key + ":" + Math.floor(now / span)) || 0;
+  }
+  bump(key: string, span: number, now: number) {
+    this.write(
+      key + ":" + Math.floor(now / span),
+      this.count(key, span, now) + 1,
+      now + span,
+    );
+  }
   limit(key: string, max: number, span: number, now: number) {
-    const k = key + ":" + Math.floor(now / span);
-    const count = this.read<number>(k) || 0;
-    if (count >= max) return false;
-    this.write(k, count + 1, now + span);
+    if (this.count(key, span, now) >= max) return false;
+    this.bump(key, span, now);
     return true;
+  }
+  // A TV waits here, in an object named after its code, until staff type it.
+  tv(number: string) {
+    const now = Date.now();
+    if (this.waiting()) return fail("stale", 409);
+    const [client, ws] = Object.values(new WebSocketPair());
+    this.ctx.acceptWebSocket(ws);
+    ws.serializeAttachment({ role: "tv", auth: "", until: now + pairing });
+    ws.send(JSON.stringify({ code: number }));
+    void this.ctx.storage.setAlarm(now + pairing);
+    return new Response(null, {
+      status: 101,
+      webSocket: client,
+      headers: { "Sec-WebSocket-Protocol": "tv" },
+    });
+  }
+  waiting() {
+    return this.ctx.getWebSockets().find((w) => {
+      const p = w.deserializeAttachment() as Peer;
+      return (
+        p.role === "tv" &&
+        p.until! > Date.now() &&
+        w.readyState === WebSocket.OPEN
+      );
+    });
+  }
+  async connect(a: Cmd, s: Shop, session: string, now: number, path: string) {
+    check(s.sessions[session] > now, "denied");
+    if (!this.limit("connect", 20, period, now)) return fail("limited", 429);
+    check(typeof a.code === "string" && /^\d{6}$/.test(a.code), "tvcode");
+    const tv = this.env.SHOPS.get(this.env.SHOPS.idFromName("tv-" + a.code));
+    // Look first: pairing replaces the old screen, so a typing mistake must not.
+    const found = await tv.fetch(internal + "waiting");
+    check(found.ok, "tvcode");
+    const result = this.ctx.storage.transactionSync(() =>
+      this.command(
+        { ...a, action: "pair" },
+        this.read<Shop>("shop"),
+        session,
+        now,
+        path,
+      ),
+    );
+    const { room } = await result.response.json<{ room?: string }>();
+    if (!room) return Response.json({ duplicate: true });
+    this.broadcast(result.s!);
+    this.schedule(result.s!);
+    const sent = await tv.fetch(internal + "deliver", {
+      method: "POST",
+      body: JSON.stringify({ key: path.slice(5), room }),
+    });
+    check(sent.ok, "tvcode");
+    return Response.json({});
   }
   async fetch(req: Request) {
     try {
-      if (req.url === "https://internal/limit") {
-        const ok = this.limit("create", 8, 3600000, Date.now());
+      if (req.url === internal + "waiting")
+        return this.waiting() ? Response.json({}) : fail("missing", 404);
+      if (req.url === internal + "deliver") {
+        const ws = this.waiting();
+        if (!ws) return fail("missing", 404);
+        ws.send(await req.text());
+        ws.close(1000);
+        return Response.json({});
+      }
+      if (req.url.startsWith(internal)) {
+        const kind = req.url.slice(internal.length);
+        const ok = this.limit(
+          kind,
+          kind === "tv" ? 30 : 8,
+          3600000,
+          Date.now(),
+        );
         await this.ctx.storage.setAlarm(Date.now() + 7200000);
         return ok ? Response.json({}) : fail("limited", 429);
       }
+      const number = req.headers.get("X-Pairing");
+      if (number && new URL(req.url).pathname === "/api/tv")
+        return this.tv(number);
       const session = hash(
         req.headers
           .get("cookie")
@@ -181,20 +289,43 @@ export class ShopQueue {
       }
       const a = await req.json<Cmd>(),
         now = Date.now();
-      const shop = this.read<Shop>("shop");
-      if (a.action === "login" && shop && !this.limit("login", 6, period, now))
-        return fail("limited", 429);
-      if (a.action === "join") {
-        check(shop && valid(a.browser));
+      const shop = this.read<Shop>("shop"),
+        path = new URL(req.url).pathname;
+      // Only mistakes count, and only against the address that makes them.
+      const from = shop ? hash(shop.key + address(req)) : "";
+      const count = (kind: string) => this.count(kind, period, now);
+      let mistakes: string[] = [];
+      if (a.action === "login" && shop) {
+        const isPin = String(a.credential).length === 6;
+        mistakes = isPin ? ["pin" + from, "pin"] : ["backup" + from];
         if (
-          !this.limit("join" + hash(a.browser), 6, period, now) ||
-          !this.limit("total", 300, period, now)
+          count(mistakes[0]) >= limits.pins ||
+          (isPin && count("pin") >= limits.allPins)
         )
           return fail("limited", 429);
       }
-      const result = this.ctx.storage.transactionSync(() =>
-        this.command(a, shop, session, now, new URL(req.url).pathname),
-      );
+      if (a.action === "join") {
+        check(shop && valid(a.browser));
+        // A scanned secret cannot be guessed, so it stays open on shared Wi-Fi.
+        if (!scans(String(a.code))) {
+          mistakes = ["code" + from];
+          if (count(mistakes[0]) >= limits.codes) return fail("limited", 429);
+        }
+      }
+      if (a.action === "connect") {
+        check(shop, "missing");
+        return await this.connect(a, shop, session, now, path);
+      }
+      let result;
+      try {
+        result = this.ctx.storage.transactionSync(() =>
+          this.command(a, shop, session, now, path, from),
+        );
+      } catch (e) {
+        if (e instanceof Error && ["wrong", "expired"].includes(e.message))
+          for (const kind of mistakes) this.bump(kind, period, now);
+        throw e;
+      }
       if (result.s) {
         this.broadcast(result.s);
         this.schedule(result.s);
@@ -214,6 +345,8 @@ export class ShopQueue {
           "closed",
           "wrong",
           "duplicate",
+          "crowded",
+          "tvcode",
         ].includes(msg)
           ? msg
           : "invalid",
@@ -226,6 +359,7 @@ export class ShopQueue {
     session: string,
     now: number,
     path: string,
+    from = "",
   ): { s?: Shop; response: Response } {
     const out: Record<string, unknown> = {},
       headers = new Headers({ "Cache-Control": "no-store" });
@@ -312,7 +446,18 @@ export class ShopQueue {
             valid(a.browser) &&
               !Object.values(q.tickets).some((t) => t.token === token),
           );
-          apply(q, { action: "join", token, browser: hash(a.browser) }, now);
+          check(
+            Object.values(q.tickets).filter(
+              (t) => t.from === from && ["waiting", "called"].includes(t.state),
+            ).length < limits.held &&
+              this.limit("tickets" + from, limits.tickets, period, now),
+            "crowded",
+          );
+          apply(
+            q,
+            { action: "join", token, browser: hash(a.browser), from },
+            now,
+          );
         } else {
           const ticket = Object.values(q.tickets).find(
             (t) => t.token === token,
@@ -341,7 +486,12 @@ export class ShopQueue {
             s.undo = { q: structuredClone(q), until: now + 120000 };
             out.number = apply(
               q,
-              { action: a.action, desk: a.desk, current: a.current },
+              {
+                action: a.action,
+                desk: a.desk,
+                current: a.current,
+                n: a.action === "remove" && Number.isInteger(a.n) ? a.n : 0,
+              },
               now,
             );
             if (a.action === "close") {
@@ -463,9 +613,10 @@ export class ShopQueue {
       line: q.line.slice(0, 5),
       code: code(s.key, now),
     };
-    if (p.role === "room") return display;
+    if (p.role === "room") return { ...display, scan: scan(s.key, now) };
     return {
       ...display,
+      line: q.line,
       day: q.day,
       total: q.line.length,
       undo: !!s.undo && s.undo.until >= now,
@@ -515,6 +666,8 @@ export class ShopQueue {
   }
   alarm() {
     const now = Date.now();
+    for (const ws of this.ctx.getWebSockets())
+      if ((ws.deserializeAttachment() as Peer).role === "tv") ws.close(1000);
     this.ctx.storage.sql.exec(
       "DELETE FROM timings WHERE at<=?",
       now - 90 * day,

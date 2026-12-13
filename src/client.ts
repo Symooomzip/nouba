@@ -7,6 +7,7 @@ export type View = {
   slots: number[];
   line: number[];
   code: string;
+  scan?: string;
   total: number;
   undo: boolean;
   paired: boolean;
@@ -68,6 +69,37 @@ export async function join(code: string) {
   save("ticket", next);
   save("pending", "");
   location.href = "/ticket/" + shop + "#" + next;
+}
+// The TV shows a short code. When staff type it, the private room link arrives here.
+export function tv(show: (code: string) => void) {
+  let delay = 1000;
+  const ws = () => {
+    const sock = new WebSocket(
+      location.origin.replace(/^http/, "ws") + "/api/tv",
+      ["tv"],
+    );
+    sock.onmessage = (e) => {
+      const r = JSON.parse(e.data) as {
+        code?: string;
+        key?: string;
+        room?: string;
+      };
+      if (r.code) {
+        delay = 1000;
+        show(r.code);
+      } else {
+        localStorage.tv = "/room/" + r.key + "#" + r.room;
+        sock.onclose = null;
+        location.replace(localStorage.tv);
+      }
+    };
+    sock.onclose = () => {
+      show("");
+      setTimeout(ws, delay);
+      delay = Math.min(delay * 2, 300000);
+    };
+  };
+  ws();
 }
 export function live(
   update: (s: View) => void,

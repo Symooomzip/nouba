@@ -39,7 +39,7 @@ const words: Record<string, string> = {
   backup: "Recovery code|Code de secours|رمز الاسترجاع",
   print: "Print A4 poster|Imprimer l’affiche A4|اطبع الملصق بحجم A4",
   poster: "Scan to join|Scannez pour prendre un ticket|امسح الرمز لأخذ رقم",
-  ask: "Enter the four digits shown at the desk or on the room screen.|Saisissez les quatre chiffres affichés au guichet ou en salle.|أدخل الأرقام الأربعة الظاهرة على الشاشة أو عند الشباك.",
+  ask: "Enter the six digits shown at the desk or on the room screen.|Saisissez les six chiffres affichés au guichet ou en salle.|أدخل الأرقام الستة الظاهرة على الشاشة أو عند الشباك.",
   desk: "Desk|Guichet|شباك",
   room: "Room screen|Écran de salle|شاشة القاعة",
   owner: "Queue statistics|Statistiques|الإحصائيات",
@@ -100,6 +100,18 @@ const words: Record<string, string> = {
     "Too many attempts. Try later.|Trop de tentatives. Réessayez plus tard.|محاولات كثيرة. حاول لاحقاً.",
   denied:
     "Access denied. Ask the desk.|Accès refusé. Consultez le guichet.|تعذّر الدخول. راجع الشباك.",
+  remove: "Remove|Retirer|أزل",
+  crowded:
+    "Too many tickets from this connection. Ask at the desk.|Trop de tickets depuis cette connexion. Adressez-vous au guichet.|تذاكر كثيرة من هذا الاتصال. راجع الشباك.",
+  connect: "Connect a TV|Connecter une télé|اربط شاشة تلفاز",
+  tvask:
+    "On the TV, open {}\nThen type the 6-digit code it shows:|Sur la télé, ouvrez {}\nPuis saisissez le code à 6 chiffres affiché :|افتح {} على التلفاز\nثم اكتب الرمز المكوّن من 6 أرقام:",
+  tvdone: "TV connected.|Télé connectée.|تم ربط التلفاز.",
+  tvcode:
+    "No TV is showing this code. Check the number.|Aucune télé n’affiche ce code. Vérifiez le numéro.|لا يوجد تلفاز يعرض هذا الرمز. تحقق من الرقم.",
+  tvhead: "Connect this screen|Connecter cet écran|اربط هذه الشاشة",
+  tvhow:
+    "At the desk, choose “Connect a TV” and type this code.|Au guichet, choisissez « Connecter une télé » et saisissez ce code.|من صفحة الشباك، اختر «اربط شاشة تلفاز» واكتب هذا الرمز.",
   active:
     "You already have a ticket.|Vous avez déjà un ticket.|لديك تذكرة بالفعل.",
   full: "Daily limit reached.|Limite quotidienne atteinte.|بلغ الطابور الحد اليومي.",

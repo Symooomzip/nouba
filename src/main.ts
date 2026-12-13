@@ -8,6 +8,7 @@ import {
   command,
   join,
   live,
+  tv,
   token,
   fragment,
   save,
@@ -46,6 +47,8 @@ let current: View | undefined,
   desk = Number(storage("desk")) || 1,
   pair = "",
   walk = 0,
+  scanned = /^[a-f0-9]{32}$/.test(fragment) ? fragment : "",
+  shown: View | undefined,
   ctx: AudioContext | undefined;
 const sound = () => button(ctx ? "enabled" : "sound", "sound", !!ctx);
 const notify = (vibrate = false) => {
@@ -143,10 +146,10 @@ function create() {
     `<form class="sheet"><h1>${t("create")}</h1>${input("name", 'maxlength="60" autocomplete="organization"')}<label>${t("type")}<select name="type">${["barber", "clinic", "office", "other"].map((x) => '<option value="' + x + '">' + t(x) + "</option>").join("")}</select></label>${input("minutes", 'type="number" min="1" max="180" value="15"')}${input("desks", 'type="number" min="1" max="5" value="1"')}${submit("create")}</form>`,
   );
 }
-const strip = (s: View, moved: boolean) =>
-  `<div class="strip"><strong>${t("up")}</strong><div class="${moved ? "advance" : ""}" dir="ltr">${s.line.map((n) => "<b>" + num(n) + "</b>").join("") || t("empty")}</div></div>`;
+const strip = (s: View, moved: boolean, staff = false) =>
+  `<div class="strip"><strong>${t("up")}</strong><div class="${moved ? "advance" : ""}" dir="ltr">${s.line.map((n) => (staff ? `<button data-action="remove" data-n="${n}" aria-label="${t("remove")} ${num(n)}">${num(n)} <span aria-hidden="true">×</span></button>` : "<b>" + num(n) + "</b>")).join("") || t("empty")}</div></div>`;
 function room(s: View, moved: boolean) {
-  return `<div class="room"><section><h1>${s.open ? (s.paused ? t("paused") : t("now")) : t("closed")}</h1><div class="calls ${s.slots.length > 2 ? "many" : ""}" aria-live="assertive">${s.slots.map((n, i) => `<div class="paper ${moved && n && current?.slots[i] !== n ? "burst" : ""}"><span>${t("desk")} ${i + 1}</span><b dir="ltr">${num(n)}</b></div>`).join("")}</div>${strip(s, moved)}</section><section class="qr"><h2>${t("poster")}</h2><canvas data-qr="${url("join")}#${s.code}"></canvas><div>${t("code")} <b dir="ltr">${s.code}</b></div>${sound()}</section></div>`;
+  return `<div class="room"><section><h1>${s.open ? (s.paused ? t("paused") : t("now")) : t("closed")}</h1><div class="calls ${s.slots.length > 2 ? "many" : ""}" aria-live="assertive">${s.slots.map((n, i) => `<div class="paper ${moved && n && current?.slots[i] !== n ? "burst" : ""}"><span>${t("desk")} ${i + 1}</span><b dir="ltr">${num(n)}</b></div>`).join("")}</div>${strip(s, moved)}</section><section class="qr"><h2>${t("poster")}</h2><canvas data-qr="${url("join")}#${s.scan}"></canvas><div>${t("code")} <b dir="ltr">${s.code}</b></div>${sound()}</section></div>`;
 }
 function ticket(s: View) {
   const called = s.state === "called",
@@ -167,11 +170,12 @@ function deskView(s: View, moved: boolean) {
   return `<div class="desk"><section><div class="row"><label>${t("desk")} <select id="desk">${s.slots.map((_, i) => `<option ${i + 1 === desk ? "selected" : ""}>${i + 1}</option>`).join("")}</select></label><div>${t("code")} <b dir="ltr" id="code">${s.code}</b></div></div>
 <div class="counter" aria-live="polite">${t(s.open ? (s.paused ? "paused" : "now") : "closed")}<strong dir="ltr">${num(s.slots[desk - 1])}</strong></div>
 ${s.open ? button("next", "big", s.paused || (!s.total && !s.slots[desk - 1])) + `<div class="actions">${button("absent", "", s.paused || !s.slots[desk - 1])}${button("add")}${button(s.paused ? "resume" : "pause")}${button("undo", "", !s.undo)}</div>` : button("open", "big")}</section>
-<section><h2>${t("waiting")} · ${s.total}</h2>${strip(s, moved)}<div class="tools">${link("owner", url("owner"))}${button("print")}${button("pair")}${s.paired ? button("unpair") : ""}${button("logout")}${s.open ? button("close", "plain") : ""}</div>
+<section><h2>${t("waiting")} · ${s.total}</h2>${strip(s, moved, true)}<div class="tools">${link("owner", url("owner"))}${button("print")}${button("connect")}${button("pair")}${s.paired ? button("unpair") : ""}${button("logout")}${s.open ? button("close", "plain") : ""}</div>
 ${pair && s.paired ? `<a class="private" href="${pair}" target="_blank" rel="noreferrer">${pair}</a>` : ""}</section></div>${poster(key)}
 ${walk ? `<dialog open><h2>${t("walk")}</h2><strong class="number">A${walk}</strong>${button("dismiss")}</dialog>` : ""}`;
 }
 function render(s: View) {
+  shown = s;
   if (s.error) {
     current = undefined;
     pair = "";
@@ -181,7 +185,13 @@ function render(s: View) {
       html(
         `<form class="sheet"><h1>${t("login")}</h1>${input("credential", 'type="password" maxlength="32" autocomplete="current-password"')}${submit("login")}</form>`,
       );
-    else html(t("denied"));
+    else {
+      if (role === "room" && localStorage.tv) {
+        localStorage.removeItem("tv");
+        location.replace("/tv");
+      }
+      html(t("denied"));
+    }
     return;
   }
   const moved = s.slots?.some((n, i) => n && current && current.slots[i] !== n);
@@ -213,7 +223,7 @@ function render(s: View) {
       html(
         title +
           (s.open
-            ? `<form class="sheet"><h1>${t("join")}</h1><p>${t("ask")}</p>${input("code", 'inputmode="numeric" pattern="[0-9]{4}" maxlength="4" value="' + (/^\d{4}$/.test(fragment) ? fragment : "") + '"')}${submit("join")}${storage("ticket") || storage("pending") ? link("ticket", url("ticket")) : ""}</form>`
+            ? `<form class="sheet"><h1>${t("join")}</h1>${scanned ? "" : `<p>${t("ask")}</p>` + input("code", 'inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off"')}${submit("join")}${storage("ticket") || storage("pending") ? link("ticket", url("ticket")) : ""}</form>`
             : "<h1>" + t("closed") + "</h1>"),
       );
   } else
@@ -269,7 +279,18 @@ main.onsubmit = (e) => {
         }),
       );
     else if (role === "join") {
-      if (online) await join(data.code);
+      if (!online) return;
+      try {
+        await join(scanned || data.code);
+      } catch (e) {
+        // The scan is too old: let them type the code now on the screen.
+        if (scanned && e instanceof Error && e.message === "expired") {
+          scanned = "";
+          current = undefined;
+          render(shown!);
+        }
+        throw e;
+      }
     } else {
       const r = await command("login", data);
       if (r.pin) credentials(r);
@@ -304,9 +325,15 @@ main.onclick = (e) => {
     !online ||
     !current ||
     (a === "close" && !confirm(t("confirm"))) ||
-    (a === "cancel" && !confirm(t("cancel") + "?"))
+    (a === "cancel" && !confirm(t("cancel") + "?")) ||
+    (a === "remove" && !confirm(t("remove") + " " + num(Number(el.dataset.n))))
   )
     return;
+  let number: string | undefined;
+  if (a === "connect") {
+    number = prompt(t("tvask").replace("{}", location.host + "/tv"))?.trim();
+    if (!number) return;
+  }
   const s = current;
   void run(async () => {
     const r = await command(a, {
@@ -314,7 +341,10 @@ main.onclick = (e) => {
       desk,
       current: s.slots?.[desk - 1],
       token: role === "ticket" ? token : undefined,
+      n: Number(el.dataset.n) || undefined,
+      code: number,
     });
+    if (a === "connect") statusBar.textContent = t("tvdone");
     if (a === "pair") pair = location.origin + url("room") + "#" + r.room;
     if (a === "unpair") pair = "";
     if (r.number) walk = r.number;
@@ -323,7 +353,15 @@ main.onclick = (e) => {
 };
 document.body.className = role;
 if (role === "create") create();
-else if (key && ["desk", "room", "join", "ticket", "owner"].includes(role)) {
+else if (role === "tv") {
+  if (localStorage.tv) location.replace(localStorage.tv);
+  else
+    tv((number) =>
+      html(
+        `<section class="sheet tv"><h1>${t("tvhead")}</h1><b class="pin" dir="ltr" aria-live="polite">${number || "······"}</b><p>${t("tvhow")}</p></section>`,
+      ),
+    );
+} else if (key && ["desk", "room", "join", "ticket", "owner"].includes(role)) {
   if (role === "desk") localStorage.last = key;
   if (role === "ticket" && /^[a-f0-9]{64}$/.test(token) && !storage("ticket"))
     save("ticket", token);

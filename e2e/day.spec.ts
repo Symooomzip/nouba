@@ -30,7 +30,8 @@ test("full day with three browsers, paired screen, outages and RTL", async ({
     return p;
   };
   d.on("pageerror", (e) => errors.push(e.message));
-  d.on("dialog", (x) => x.accept());
+  let typed = "";
+  d.on("dialog", (x) => x.accept(x.type() === "prompt" ? typed : undefined));
   await d.goto("/");
   await snap(d, "home-en", 1280);
   await d.locator(".hero a.primary").click();
@@ -55,7 +56,8 @@ test("full day with three browsers, paired screen, outages and RTL", async ({
   );
   await action(room, "sound").click();
   const path = (await room.locator("canvas").getAttribute("data-qr"))!;
-  expect(path).toContain("#" + (await d.locator("#code").innerText()));
+  // The room QR carries a secret that cannot be guessed, not the typed code.
+  expect(path).toMatch(/#[a-f0-9]{32}$/);
   const customers: Page[] = [];
   for (let i = 1; i <= 3; i++) {
     const p = await other();
@@ -116,6 +118,12 @@ test("full day with three browsers, paired screen, outages and RTL", async ({
   await extra.goto(joinPath);
   await expect(extra.locator("form")).toBeVisible();
   await snap(extra, "join-ar", 320);
+  // An old scan falls back to typing the code.
+  await extra.goto(joinPath + "#" + "a".repeat(32));
+  await extra.reload();
+  await expect(extra.locator("[name=code]")).toHaveCount(0);
+  await extra.locator("form button").click();
+  await expect(extra.locator("[name=code]")).toBeVisible();
   await extra.goto(privateUrl);
   await extra.locator("[name=credential]").fill(pin);
   await extra.locator("form button").click();
@@ -133,12 +141,33 @@ test("full day with three browsers, paired screen, outages and RTL", async ({
   await action(d, "add").click();
   await expect(d.locator("dialog strong")).toHaveText("A4");
   await action(d, "dismiss").click();
+  await action(d, "add").click();
+  await expect(d.locator("dialog strong")).toHaveText("A5");
+  await action(d, "dismiss").click();
+  await d.locator('[data-action="remove"][data-n="5"]').click();
+  await expect(action(d, "remove")).toHaveCount(1);
+  await action(d, "undo").click();
+  await expect(action(d, "remove")).toHaveCount(2);
   await action(d, "close").click();
   await expect(action(d, "open")).toBeVisible();
   await expect(owner.locator("dd").first()).toHaveText("3");
   await expect(c.locator(".number")).toHaveText("—");
   await action(d, "unpair").click();
   await expect(room.locator(".calls")).toHaveCount(0);
+  const tv = await other();
+  await tv.goto("/tv");
+  await expect(tv.locator(".tv .pin")).toHaveText(/^\d{6}$/);
+  await snap(tv, "tv-en-desktop", 1920);
+  await tv.evaluate(() => (localStorage.lang = "ar"));
+  await tv.reload();
+  await expect(tv.locator(".tv .pin")).toHaveText(/^\d{6}$/);
+  await snap(tv, "tv-ar-mobile", 320);
+  typed = await tv.locator(".tv .pin").innerText();
+  await action(d, "connect").click();
+  await expect(tv.locator(".calls")).toBeVisible();
+  // Switched off at night: the short address finds the shop again.
+  await tv.goto("/tv");
+  await expect(tv.locator(".calls")).toBeVisible();
   await action(d, "logout").click();
   await expect(extra.locator("[name=credential]")).toBeVisible();
   await extra.locator("[name=credential]").fill(recovery);

@@ -491,6 +491,21 @@ dialog {
   background: var(--mint);
   font-size: 1.15em;
 }
+.strip button {
+  padding: 0.5em 0.6em;
+  min-height: 44px;
+  font-size: 1.1em;
+}
+.tv {
+  text-align: center;
+}
+.tv .pin {
+  font-size: clamp(3rem, 13vw, 6.6rem);
+  white-space: nowrap;
+}
+.tv p {
+  font-size: 1.35rem;
+}
 main .room {
   grid-template-columns: 2.2fr 1fr;
 }

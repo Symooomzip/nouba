@@ -32,6 +32,7 @@ export type Ticket = {
   ended?: number;
   token?: string;
   browser?: string;
+  from?: string;
   range?: number[];
 };
 export function empty(count: number, day = 0) {
@@ -54,6 +55,7 @@ export type Action = {
   n?: number;
   token?: string;
   browser?: string;
+  from?: string;
 };
 export function clock(q: Queue, now: number) {
   return (q.paused || now) - q.offset;
@@ -76,11 +78,17 @@ export function apply(q: Queue, a: Action, now: number) {
     case "close":
       for (const x of Object.values(q.tickets)) {
         if (["called", "waiting"].includes(x.state)) {
-          x.state = transition(x.state, "cancelled");
-          x.ended = time;
+          // Someone in the chair was served. Their end time is unknown, so it
+          // stays empty and never becomes a service duration.
+          if (x.state === "waiting") x.ended = time;
+          x.state = transition(
+            x.state,
+            x.state === "called" ? "done" : "cancelled",
+          );
         }
         delete x.token;
         delete x.browser;
+        delete x.from;
       }
       q.line = [];
       q.slots.fill(0);
@@ -110,6 +118,7 @@ export function apply(q: Queue, a: Action, now: number) {
         rejoined: false,
         token: a.token,
         browser: a.browser,
+        from: a.from,
       };
       q.line.push(n);
       return n;
@@ -146,6 +155,7 @@ export function apply(q: Queue, a: Action, now: number) {
       break;
     }
     case "cancel":
+    case "remove":
       check(t?.state === "waiting", "stale");
       t.state = transition(t.state, "cancelled");
       t.ended = time;
