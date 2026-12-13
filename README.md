@@ -2,6 +2,8 @@
 
 A live paper-ticket queue for a barber, clinic or office. Customers scan a QR, take a number and follow it in their browser. No customer account, phone number or name. In English, French, Arabic and Darija.
 
+**Live: https://nouba.m-fakir.workers.dev**
+
 ![Local English home screen](screenshots/home-en.png)
 
 ## Run on Windows
@@ -75,15 +77,15 @@ All dependencies are installed for local development or bundling. Vite bundles t
 
 ## Limits before a real trial
 
-- Alerts were tested with a simulated push service and in Chromium, not yet on a real phone. Battery savers can delay them. Without alerts, keep the ticket page open, unlocked and online, and tap to enable audio. One command sends at most 40 alerts. No SMS.
+- Alerts were tested on the live site in desktop Chrome, with the ticket page closed, not yet on a real phone. Battery savers can delay them. Without alerts, keep the ticket page open, unlocked and online, and tap to enable audio. One command sends at most 40 alerts. No SMS.
 - Bookmark the private ticket link. Private browsing, clearing storage, copying a link or using a second device can bypass the browser restriction, up to the address limits. Many real customers on one Wi-Fi can reach those limits in a rush. Staff then add them at the desk. Room codes deter remote joins but cannot prove presence. Revocation cannot take back a code someone already saw.
 - The estimate changes on snapshots, not every minute. Staff should set the number of desks to the actual staffed count. Pauses affect every desk. A day allows 500 numbers. Close it explicitly. Undo cannot reopen a closed day. A customer still at a desk when the day closes counts as served, without a service time.
 - Offline detection depends on browser network and socket events. A silent network failure can take time to detect. If a command response is lost, check the refreshed state before acting again. A lost creation response may require creating a different shop.
-- This is a local project. No real shop data, production load test, formal accessibility audit, physical device or printer verification is included.
+- No real shop data, production load test, formal accessibility audit, physical device or printer verification is included.
 
-## Cloudflare deployment instructions only
+## Deploy to Cloudflare
 
-No deployment is required for local use. For a future deployment, choose a unique Worker name in wrangler.jsonc, retain the SQLite migration and binding, and use an authorized Cloudflare account. From a clean checkout run the tests above, then `npx.cmd wrangler login`, `npm.cmd run build` and `npx.cmd wrangler deploy`. Use the resulting HTTPS address to create the shop and print a new poster. Local SQLite data does not transfer. Never expose the development server publicly.
+The live site runs on the Workers Free plan. No deployment is required for local use. To deploy your own copy, choose a unique Worker name in wrangler.jsonc, retain the SQLite migration and binding, and use an authorized Cloudflare account. From a clean checkout run the tests above, then `npx.cmd wrangler login`, `npm.cmd run build` and `npx.cmd wrangler deploy`. Use the resulting HTTPS address to create the shop and print a new poster. Local SQLite data does not transfer. Never expose the development server publicly.
 
 Check [SQLite storage](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/), [WebSocket hibernation](https://developers.cloudflare.com/durable-objects/best-practices/websockets/), [asset routing](https://developers.cloudflare.com/workers/static-assets/routing/worker-script/), [limits](https://developers.cloudflare.com/durable-objects/platform/limits/) and [free quotas](https://developers.cloudflare.com/durable-objects/platform/pricing/) before use. SQLite and hibernation are available on Free. Account quotas still apply, including 100,000 Durable Object requests and 100,000 written rows per day. This design targets small shops. Actual Cloudflare usage has not been measured.
 
