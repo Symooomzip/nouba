@@ -13,7 +13,7 @@ npm.cmd ci
 npm.cmd start
 ```
 
-Open http://127.0.0.1:8787 in a current browser. Use the same host throughout. Press Ctrl+C to stop. Start builds the site first. Restart after editing the site. Local shop data lives in .wrangler/state. Clearing that directory loses local shops.
+Open the address printed by Wrangler in a current browser. It defaults to http://127.0.0.1:8787 and can choose another port if that one is taken. Use the same host throughout. Press Ctrl+C to stop. Start builds the site first. Restart after editing the site. Local shop data lives in .wrangler/state. Clearing that directory loses local shops.
 
 1. Create a queue. Store the PIN and the one-time recovery code privately. Print the A4 poster. Save the desk URL for staff on other devices.
 2. Open the day at the desk. Select a different desk number per staffed position. Choose **Create private room link**, copy it privately to the display, then tap **Enable sound**. Creating a replacement revokes the old link.
@@ -80,3 +80,4 @@ All dependencies are installed for local development or bundling. Vite bundles t
 No deployment is required for local use. For a future deployment, choose a unique Worker name in wrangler.jsonc, retain the SQLite migration and binding, and use an authorized Cloudflare account. From a clean checkout run the tests above, then `npx.cmd wrangler login`, `npm.cmd run build` and `npx.cmd wrangler deploy`. Use the resulting HTTPS address to create the shop and print a new poster. Local SQLite data does not transfer. Never expose the development server publicly.
 
 Check [SQLite storage](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/), [WebSocket hibernation](https://developers.cloudflare.com/durable-objects/best-practices/websockets/), [asset routing](https://developers.cloudflare.com/workers/static-assets/routing/worker-script/), [limits](https://developers.cloudflare.com/durable-objects/platform/limits/) and [free quotas](https://developers.cloudflare.com/durable-objects/platform/pricing/) before use. SQLite and hibernation are available on Free. Account quotas still apply, including 100,000 Durable Object requests and 100,000 written rows per day. This design targets small shops. Actual Cloudflare usage has not been measured.
+
