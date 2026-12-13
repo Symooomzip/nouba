@@ -2,6 +2,7 @@ import { randomInt } from "node:crypto";
 import { stats } from "./owner";
 import { predict, samples } from "./eta";
 import { clock } from "./queue";
+import { authorize, makeKeys, pushable, type Keys } from "./push";
 import {
   apply,
   empty,
@@ -23,7 +24,11 @@ import {
   scans,
   network,
 } from "./security";
-type Env = { SHOPS: DurableObjectNamespace; ASSETS: Fetcher };
+type Env = {
+  SHOPS: DurableObjectNamespace;
+  ASSETS: Fetcher;
+  PUSH_TEST?: string; // local tests only: accept this push address too
+};
 const internal = "https://internal/";
 const address = (req: Request) =>
   network(req.headers.get("CF-Connecting-IP") || "local");
@@ -100,6 +105,7 @@ type Cmd = Action & {
   credential: string;
   code: string;
   day: number;
+  endpoint: string;
 };
 type Shop = {
   name: string;
@@ -116,6 +122,7 @@ type Shop = {
   history: Ticket[];
   ranges?: number[][];
   learning?: boolean;
+  alerts?: Record<number, string>;
 };
 type Peer = { role: string; auth: string; until?: number };
 const day = 86400000;
@@ -248,6 +255,23 @@ export class ShopQueue {
         ws.close(1000);
         return Response.json({});
       }
+      if (req.url.startsWith(internal + "push")) {
+        // One object holds the private key that signs alerts for every shop.
+        const keys = await this.ctx.blockConcurrencyWhile(async () => {
+          const saved = this.read<Keys>("keys") ?? (await makeKeys());
+          this.write("keys", saved);
+          return saved;
+        });
+        if (req.url === internal + "pushkey")
+          return Response.json({ pub: keys.pub });
+        const { audience, site } = await req.json<{
+          audience: string;
+          site: string;
+        }>();
+        return Response.json({
+          authorization: await authorize(keys, audience, site),
+        });
+      }
       if (req.url.startsWith(internal)) {
         const kind = req.url.slice(internal.length);
         const ok = this.limit(
@@ -320,6 +344,10 @@ export class ShopQueue {
           if (count(mistakes[0]) >= limits.codes) return fail("limited", 429);
         }
       }
+      if (["peek", "pushkey", "subscribe"].includes(a.action)) {
+        check(shop && valid(a.token), "denied");
+        return await this.ticket(a, shop, now);
+      }
       if (a.action === "connect") {
         check(shop, "missing");
         return await this.connect(a, shop, session, now, path);
@@ -337,6 +365,8 @@ export class ShopQueue {
       if (result.s) {
         this.broadcast(result.s);
         this.schedule(result.s);
+        if (result.due?.length)
+          this.ctx.waitUntil(this.alert(result.due, new URL(req.url).origin));
       }
       return result.response;
     } catch (e) {
@@ -368,13 +398,14 @@ export class ShopQueue {
     now: number,
     path: string,
     from = "",
-  ): { s?: Shop; response: Response } {
+  ): { s?: Shop; response: Response; due?: string[] } {
     const out: Record<string, unknown> = {},
       headers = new Headers({ "Cache-Control": "no-store" });
     const receipt = "cmd" + a.id;
     if (this.read(receipt))
       return { response: Response.json({ duplicate: true }) };
     let login = false;
+    const due: string[] = [];
     if (!s) {
       check(a.action === "create", "missing");
       check(
@@ -493,6 +524,14 @@ export class ShopQueue {
             delete s.undo;
           } else {
             s.undo = { q: structuredClone(q), until: now + 120000 };
+            // Removed or sent home by staff: the customer may be far away.
+            for (const n of a.action === "close" ? q.line : [a.n])
+              if (
+                ["close", "remove"].includes(a.action) &&
+                q.line.includes(n!) &&
+                s.alerts?.[n!]
+              )
+                due.push(s.alerts[n!]);
             out.number = apply(
               q,
               {
@@ -506,6 +545,7 @@ export class ShopQueue {
             if (a.action === "close") {
               this.cache = undefined;
               delete s.undo;
+              delete s.alerts;
               for (const {
                 arrival,
                 start,
@@ -543,11 +583,90 @@ export class ShopQueue {
     }
     this.prune(s, now);
     this.forecast(s, now);
+    due.push(...this.calls(s));
     this.write("shop", s);
     this.write(receipt, true, now + 90 * day);
     if (login || (s.sessions[session] > now && deskActions.includes(a.action)))
       Object.assign(out, this.view(s, { role: "desk", auth: session }, now));
-    return { s, response: Response.json(out, { headers }) };
+    return { s, response: Response.json(out, { headers }), due };
+  }
+  // Who must be told now. Each customer hears "soon" once and "called" once.
+  calls(s: Shop) {
+    const due: string[] = [];
+    for (const [k, endpoint] of Object.entries(s.alerts ?? {})) {
+      const t = s.q.tickets[Number(k)];
+      if (!t || t.state === "done" || t.state === "cancelled") {
+        delete s.alerts![Number(k)];
+        continue;
+      }
+      const ahead = s.q.line.indexOf(t.n);
+      const news =
+        t.state === "called"
+          ? "called"
+          : t.state === "waiting" && ahead <= 2 && !t.told
+            ? "soon"
+            : t.told;
+      if (news !== t.told) due.push(endpoint);
+      t.told = news;
+    }
+    return due;
+  }
+  async ticket(a: Cmd, s: Shop, now: number) {
+    const peer = { role: "ticket", auth: hash(a.token!) };
+    if (a.action === "peek") return Response.json(this.view(s, peer, now));
+    const t = Object.values(s.q.tickets).find((x) => x.token === peer.auth);
+    check(t && ["waiting", "called", "no_show"].includes(t.state), "stale");
+    if (a.action === "pushkey") return await this.signer("pushkey");
+    check(pushable(a.endpoint, this.env.PUSH_TEST));
+    s.alerts = { ...s.alerts, [t.n]: a.endpoint };
+    // Already close: the page says so, no need to send it again.
+    this.calls(s);
+    this.write("shop", s);
+    return Response.json({});
+  }
+  signer(path: string, body?: object) {
+    return this.env.SHOPS.get(this.env.SHOPS.idFromName("push-keys")).fetch(
+      internal + path,
+      { method: "POST", body: JSON.stringify(body ?? {}) },
+    );
+  }
+  async alert(due: string[], origin: string) {
+    const site = origin.startsWith("https:") ? origin : "https://localhost";
+    const signed: Record<string, string> = {};
+    // The free plan allows 50 outgoing requests for each command.
+    for (const endpoint of due.slice(0, 40)) {
+      const audience = new URL(endpoint).origin;
+      try {
+        signed[audience] ??= (
+          await (
+            await this.signer("pushsign", { audience, site })
+          ).json<{ authorization: string }>()
+        ).authorization;
+        const r = await fetch(endpoint, {
+          method: "POST",
+          headers: {
+            Authorization: signed[audience],
+            TTL: "900",
+            Urgency: "high",
+          },
+          redirect: "manual",
+          signal: AbortSignal.timeout(10000),
+        });
+        await r.body?.cancel();
+        // The phone removed its permission.
+        if (r.status === 404 || r.status === 410) this.forget(endpoint);
+        else if (!r.ok) console.warn("alert refused", r.status);
+      } catch (e) {
+        console.warn("alert failed", e instanceof Error ? e.name : "");
+      }
+    }
+  }
+  forget(endpoint: string) {
+    const s = this.read<Shop>("shop");
+    if (!s?.alerts) return;
+    for (const [k, v] of Object.entries(s.alerts))
+      if (v === endpoint) delete s.alerts[Number(k)];
+    this.write("shop", s);
   }
   forecast(s: Shop, now: number) {
     const q = s.q;

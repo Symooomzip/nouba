@@ -1,6 +1,6 @@
 # Nouba · نوبة
 
-A live paper-ticket queue for a barber, clinic or office. Customers scan a QR, take a number and follow it in their browser. No customer account, phone number or name.
+A live paper-ticket queue for a barber, clinic or office. Customers scan a QR, take a number and follow it in their browser. No customer account, phone number or name. In English, French, Arabic and Darija.
 
 ![Local English home screen](screenshots/home-en.png)
 
@@ -24,6 +24,12 @@ Open the address printed by Wrangler in a current browser. It defaults to http:/
 ![Desk during the automated local day](screenshots/desk-en-desktop.png)
 ![Paired room in French](screenshots/room-fr-desktop.png)
 ![Arabic ticket on a 320 px screen](screenshots/ticket-ar-mobile.png)
+
+## Alerts on a locked phone
+
+A customer taps **Notify me when it's my turn** and allows alerts. The phone then gets one alert when two or fewer people are ahead, one when called, and one if staff remove the number or close the day. Alerts use Web Push with VAPID signatures and an empty body: the phone wakes up and asks the shop for its own ticket, so Google, Apple or Mozilla never see the shop or the number. Android works in the browser. On iPhone, Nouba must first be added to the home screen, and the page shows the three steps. Phones need internet and can delay an alert.
+
+The desk explains every button on the first visit. **How it works** opens the guide again.
 
 ## Inside
 
@@ -69,7 +75,7 @@ All dependencies are installed for local development or bundling. Vite bundles t
 
 ## Limits before a real trial
 
-- Keep the ticket page open, unlocked and online. Tap to enable audio. A locked phone or background tab may miss every alert. Vibration and screen wake locks depend on the browser. No push or SMS.
+- Alerts were tested with a simulated push service and in Chromium, not yet on a real phone. Battery savers can delay them. Without alerts, keep the ticket page open, unlocked and online, and tap to enable audio. One command sends at most 40 alerts. No SMS.
 - Bookmark the private ticket link. Private browsing, clearing storage, copying a link or using a second device can bypass the browser restriction, up to the address limits. Many real customers on one Wi-Fi can reach those limits in a rush. Staff then add them at the desk. Room codes deter remote joins but cannot prove presence. Revocation cannot take back a code someone already saw.
 - The estimate changes on snapshots, not every minute. Staff should set the number of desks to the actual staffed count. Pauses affect every desk. A day allows 500 numbers. Close it explicitly. Undo cannot reopen a closed day. A customer still at a desk when the day closes counts as served, without a service time.
 - Offline detection depends on browser network and socket events. A silent network failure can take time to detect. If a command response is lost, check the refreshed state before acting again. A lost creation response may require creating a different shop.

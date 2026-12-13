@@ -49,6 +49,7 @@ export async function command(
     room?: string;
     pin?: string;
     recovery?: string;
+    pub?: string;
     number?: number;
   };
   if (!res.ok) throw Error(data.error || "invalid");

@@ -496,6 +496,79 @@ dialog {
   min-height: 44px;
   font-size: 1.1em;
 }
+#install {
+  text-align: center;
+  padding: 1rem 5% 2rem;
+}
+#install:empty,
+.poster + #install {
+  display: none;
+}
+.told {
+  background: var(--sun);
+  border: var(--rule);
+  border-radius: 12px;
+  padding: 0.9rem 1rem;
+  font-weight: 650;
+}
+.guide {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(92%, 440px);
+  max-height: 94%;
+  overflow: auto;
+  padding: 1.2rem 1.4rem 1.5rem;
+  background: var(--paper);
+  text-align: start;
+}
+.guide h2 {
+  margin: 1rem 0 0.4rem;
+}
+.guide p,
+.guide li {
+  line-height: 1.6;
+  margin: 0.5rem 0;
+}
+.guide ol {
+  padding-inline-start: 1.4rem;
+}
+.guide svg {
+  vertical-align: -0.3em;
+}
+.guide .row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.8rem;
+}
+.guide .row:last-child {
+  margin-top: 1.2rem;
+}
+.sample {
+  width: max-content;
+  max-width: 100%;
+  margin: 1rem auto;
+  padding: 0.7rem 1.2rem;
+  border: var(--rule);
+  border-radius: 10px;
+  font-weight: 750;
+  background: #fff;
+}
+.sample.big {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  padding: 1.3rem;
+  text-align: center;
+  font-size: 1.5rem;
+  background: var(--sun);
+}
+.why {
+  background: var(--mint);
+  border-radius: 10px;
+  padding: 0.7rem 0.9rem;
+}
 .tv {
   text-align: center;
 }
@@ -714,6 +787,8 @@ body.room main {
 @media print {
   header,
   aside,
+  #install,
+  #guide,
   main > :not(.setup, .poster),
   .setup > :not(.poster) {
     display: none !important;

@@ -33,6 +33,7 @@ export type Ticket = {
   token?: string;
   browser?: string;
   from?: string;
+  told?: string;
   range?: number[];
 };
 export function empty(count: number, day = 0) {
@@ -89,6 +90,7 @@ export function apply(q: Queue, a: Action, now: number) {
         delete x.token;
         delete x.browser;
         delete x.from;
+        delete x.told;
       }
       q.line = [];
       q.slots.fill(0);
@@ -180,6 +182,7 @@ export function apply(q: Queue, a: Action, now: number) {
       t.rejoined = true;
       delete t.called;
       delete t.ended;
+      delete t.told;
       q.line.splice(2, 0, t.n);
       break;
     default:

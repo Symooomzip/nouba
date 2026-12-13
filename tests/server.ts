@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 // A real local Worker. Its storage survives stop() and boot().
-export function server(port: number, dir: string) {
+export function server(port: number, dir: string, ...extra: string[]) {
   let proc: ChildProcess;
   async function boot() {
     proc = spawn(
@@ -17,6 +17,7 @@ export function server(port: number, dir: string) {
         dir,
         "--inspector-port",
         "0",
+        ...extra,
       ],
       {
         env: {

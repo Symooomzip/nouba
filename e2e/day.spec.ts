@@ -47,6 +47,22 @@ test("full day with three browsers, paired screen, outages and RTL", async ({
   const joinPath = (await d.locator("canvas").getAttribute("data-qr"))!;
   expect(joinPath).not.toContain("#");
   await d.locator("main a.primary").click();
+  // The first visit explains every button, in order, then never again.
+  const guide = d.locator("#guide");
+  await expect(guide).toBeVisible();
+  await snap(d, "tour-en-desktop", 1280);
+  for (let i = 1; i <= 11; i++) {
+    await expect(guide.locator("[dir=ltr]").first()).toHaveText(i + " / 11");
+    await guide.locator('[data-go="1"]').click();
+  }
+  await expect(guide).toBeHidden();
+  await d.reload();
+  await expect(action(d, "open")).toBeVisible();
+  await expect(guide).toBeHidden();
+  await action(d, "how").click();
+  await expect(guide).toBeVisible();
+  await guide.locator('[data-go="end"]').click();
+  await expect(guide).toBeHidden();
   await action(d, "open").click();
   await expect(action(d, "next")).toBeVisible();
   await action(d, "pair").click();
@@ -94,9 +110,9 @@ test("full day with three browsers, paired screen, outages and RTL", async ({
     [c, "ticket", ".number"],
     [owner, "owner", ".report"],
   ] as const) {
-    for (const lang of ["en", "fr", "ar"]) {
+    for (const lang of ["en", "fr", "ar", "ar-MA"]) {
       if (lang !== "en") {
-        await p.locator("[data-lang=" + lang + "]").click();
+        await p.locator('[data-lang="' + lang + '"]').click();
         await expect(p.locator("html")).toHaveAttribute("lang", lang);
       }
       await expect(p.locator(ready)).toBeVisible();
@@ -105,7 +121,11 @@ test("full day with three browsers, paired screen, outages and RTL", async ({
         name + "-" + lang + "-desktop",
         name === "room" ? 1920 : 1280,
       );
-      await snap(p, name + "-" + lang + "-mobile", lang === "ar" ? 320 : 390);
+      await snap(
+        p,
+        name + "-" + lang + "-mobile",
+        lang.startsWith("ar") ? 320 : 390,
+      );
     }
   }
   const extra = await other();
@@ -127,6 +147,7 @@ test("full day with three browsers, paired screen, outages and RTL", async ({
   await extra.goto(privateUrl);
   await extra.locator("[name=credential]").fill(pin);
   await extra.locator("form button").click();
+  await extra.locator('#guide [data-go="end"]').click();
   await expect(action(extra, "next")).toBeVisible();
   await action(d, "next").click();
   await expect(b.locator(".called")).toBeVisible();
@@ -180,5 +201,101 @@ test("full day with three browsers, paired screen, outages and RTL", async ({
   await extra.locator("form button").click();
   await expect(extra.locator(".pin")).toBeVisible();
   expect(await extra.locator("code").innerText()).not.toBe(recovery);
+  expect(errors).toEqual([]);
+});
+
+test("a locked phone is told in Darija when its turn comes", async ({
+  browser,
+}) => {
+  const errors: string[] = [];
+  const open = async (locale: string) => {
+    const ctx = await browser.newContext({
+      locale,
+      permissions: ["notifications"],
+      reducedMotion: "reduce",
+      viewport: { width: 390, height: 800 },
+    });
+    const p = await ctx.newPage();
+    p.on("pageerror", (e) => errors.push(e.message));
+    return p;
+  };
+  const d = await open("ar-MA");
+  await d.goto("/create");
+  await expect(d.locator("html")).toHaveAttribute("lang", "ar-MA");
+  await expect(d.locator("html")).toHaveAttribute("dir", "rtl");
+  await d.locator("[name=name]").fill("حلاق الحومة");
+  await d.locator("form button").click();
+  await expect(d.locator(".pin")).toBeVisible({ timeout: 50000 });
+  const join = (await d.locator("canvas").getAttribute("data-qr"))!;
+  await d.locator("main a.primary").click();
+  for (let i = 1; i <= 11; i++) {
+    await snap(d, "tour-ar-MA-" + i, 320);
+    await d.locator('#guide [data-go="1"]').click();
+  }
+  await action(d, "open").click();
+  const c = await open("ar");
+  // Chromium under test has no push service, so only that part is pretended.
+  await c.addInitScript(() => {
+    PushManager.prototype.subscribe = async () =>
+      ({ endpoint: "http://127.0.0.1:9/phone" }) as PushSubscription;
+  });
+  await c.goto(join);
+  await c.locator("[name=code]").fill(await d.locator("#code").innerText());
+  await c.locator("form button").click();
+  await expect(c.locator(".number")).toHaveText("A1");
+  await snap(c, "alerts-off-ar-MA", 320);
+  await action(c, "notify").click();
+  await expect(c.locator(".told")).toBeVisible();
+  await snap(c, "alerts-on-ar-MA", 320);
+  const shown = () =>
+    c.evaluate(async () => {
+      const reg = await navigator.serviceWorker.ready;
+      return (await reg.getNotifications()).map((n) => [n.title, n.body]);
+    });
+  expect(await shown()).toHaveLength(1);
+  // Deliver a push exactly as the browser would.
+  const cdp = await c.context().newCDPSession(c);
+  let registrationId = "";
+  cdp.on("ServiceWorker.workerRegistrationUpdated", (e) => {
+    registrationId = e.registrations[0]?.registrationId ?? registrationId;
+  });
+  await cdp.send("ServiceWorker.enable");
+  await expect.poll(() => registrationId).not.toBe("");
+  await action(d, "next").click();
+  await expect(c.locator(".called")).toBeVisible();
+  await cdp.send("ServiceWorker.deliverPushMessage", {
+    origin: new URL(c.url()).origin,
+    registrationId,
+    data: "",
+  });
+  await expect
+    .poll(shown)
+    .toEqual([["A1 · نوبتك وصلات!", "حلاق الحومة · البلاصة 1"]]);
+  // Safari on iPhone has no alerts before Nouba is on the home screen.
+  const phone = await browser.newContext({
+    locale: "ar",
+    viewport: { width: 390, height: 800 },
+    userAgent:
+      "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1",
+  });
+  await phone.addInitScript(() => {
+    Reflect.deleteProperty(window, "PushManager");
+  });
+  const i = await phone.newPage();
+  i.on("pageerror", (e) => errors.push(e.message));
+  await i.goto(join);
+  await i.locator("[name=code]").fill(await d.locator("#code").innerText());
+  await i.locator("form button").click();
+  await expect(i.locator(".number")).toHaveText("A2");
+  await expect(i.locator("link[rel=manifest]")).toHaveAttribute(
+    "href",
+    "/page.webmanifest",
+  );
+  await action(i, "notify").click();
+  await expect(i.locator("#guide li")).toHaveCount(3);
+  await snap(i, "iphone-ar-MA", 320);
+  // The home screen icon opens the ticket.
+  await c.goto("/?app");
+  await expect(c.locator(".number")).toHaveText("A1");
   expect(errors).toEqual([]);
 });

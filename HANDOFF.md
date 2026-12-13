@@ -36,6 +36,12 @@ Five problems found in an outside review were fixed, each with a test that faile
 
 Vitest passes 38 tests in six files. The browser test also covers the TV, removal with undo and an expired scan. Not verified: a real TV, real shared Wi-Fi, and these limits on deployed Cloudflare.
 
+A later review fixed three more: the return limit, a working TV lost on failed pairing, and old room links still shown.
+
+## Darija, alerts and guide
+
+Darija was added everywhere, with a home screen icon, push alerts (src/push.ts, src/alerts.ts, public/sw.js) and a first-visit guide for staff (src/tour.ts). Vitest passes 43 tests and Playwright 2. Not verified: alerts on real phones, which need the deployed HTTPS address.
+
 The earlier sections describe the first version. The project now lives in D:\nouba, where node_modules is a junction to D:\Nouba-local-9cea7766\node_modules.
 
 ## Repeat checks
@@ -51,7 +57,7 @@ npm.cmd run e2e
 
 ## Trial limits
 
-No deployment, push or online account creation. The loopback QR is only usable on the host machine. A real multi-phone trial needs a reachable HTTPS origin. Test the poster, screen, connectivity and alert volume at the shop before relying on them. Locked or background phones can miss alerts. There is no SMS or push. Sound needs a tap. Device vibration, wake locks, physical printing, actual five-metre readability, Cloudflare quotas and a week of real usage were not verified.
+No deployment, push or online account creation. The loopback QR is only usable on the host machine. A real multi-phone trial needs a reachable HTTPS origin. Test the poster, screen, connectivity and alert volume at the shop before relying on them. Locked phones can miss or delay alerts. There is no SMS. Sound needs a tap. Device vibration, wake locks, physical printing, actual five-metre readability, Cloudflare quotas and a week of real usage were not verified.
 
 Close each day explicitly. Closing destroys access to all tickets and is irreversible. All configured desks count as staffed. Undo is invalid after intervening queue changes. Statistics include cancelled and missing tickets in departures. Early forecasts may be poor. Local storage identifies a browser, so resetting it bypasses the one-ticket guard. Keep ticket and room links private.
 

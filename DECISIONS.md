@@ -7,3 +7,6 @@
 - A waiting TV holds a socket in an object named after its six-digit code, for ten minutes. Connecting a TV replaces the previous room link.
 - Closing marks a called ticket done with no end time, so it never becomes a service duration.
 - QR codes use URL fragments to keep capabilities out of request paths. Commands use POST. The WebSocket handshake includes a role and optional credential as subprotocols. The server echoes only the role.
+- Darija (ar-MA) is written in Arabic script. A phone set to Arabic starts in Darija, a French phone in French, others in English.
+- Push alerts have no content. Only the addresses of Google, Apple, Mozilla and Microsoft push services are accepted, so nobody can make the server call another address. The signing key is created on first use and lives in one Durable Object. Closing the day erases push addresses.
+- iPhone gets a manifest without a start address on ticket and desk pages, so the new icon opens that same page.

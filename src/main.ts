@@ -17,12 +17,15 @@ import {
 } from "./client";
 import { t, lang, languages } from "./lang";
 import { art, mark } from "./art";
+import { alerts, enable, iphone, standalone } from "./alerts";
+import { tour, iphoneSteps } from "./tour";
 const main = document.querySelector("main")!,
   statusBar = document.querySelector("aside")!,
   header = document.querySelector("header")!;
 const valid = /^[a-f0-9]{32}$/;
 const key = valid.test(shop) ? shop : "";
 const last = valid.test(localStorage.last) ? localStorage.last : "";
+const mine = valid.test(localStorage.mine) ? localStorage.mine : "";
 const escape = (s: string) =>
   s
     .replaceAll("&", "&amp;")
@@ -78,7 +81,7 @@ if (["ticket", "room"].includes(role)) {
   void wake();
   document.addEventListener("visibilitychange", wake);
 }
-header.innerHTML = `<a href="/" class="logo" dir="ltr">${mark}Nouba</a><nav dir="ltr">${languages.map((l, i) => `<button lang="${l}" aria-pressed="${lang === l}" data-lang="${l}">${["EN", "FR", "العربية"][i]}</button>`).join("")}</nav><div id="signal"></div>`;
+header.innerHTML = `<a href="/" class="logo" dir="ltr">${mark}Nouba</a><nav dir="ltr">${languages.map((l, i) => `<button lang="${l}" aria-pressed="${lang === l}" data-lang="${l}">${["EN", "FR", "العربية", "الدارجة"][i]}</button>`).join("")}</nav><div id="signal"></div>`;
 header.onclick = (e) => {
   const l = (e.target as HTMLElement).closest("button")?.dataset.lang;
   if (l) {
@@ -101,7 +104,7 @@ function lock() {
     "button[data-action]",
   )) {
     if (
-      ["login", "print", "sound", "enabled", "dismiss"].includes(
+      ["login", "print", "sound", "enabled", "dismiss", "how"].includes(
         b.dataset.action!,
       )
     )
@@ -139,7 +142,7 @@ function credentials(r: { key: string; pin?: string; recovery?: string }) {
 function home() {
   document.body.className = "home";
   html(
-    `<section class="hero"><div><h1>${t("lead")}<br><em>${t("tag")}</em></h1><p>${t("intro")}</p><a class="primary" href="/create">${t("create")} <span>→</span></a>${last ? link("manage", "/desk/" + last, "manage") : ""}</div>${art}</section><div class="steps">${["scan", "track", "return"].map((a, i) => `<div><b>0${i + 1}</b>${t(a)}</div>`).join("")}</div>`,
+    `<section class="hero"><div><h1>${t("lead")}<br><em>${t("tag")}</em></h1><p>${t("intro")}</p><a class="primary" href="/create">${t("create")} <span>→</span></a>${last ? link("manage", "/desk/" + last, "manage") : ""}${mine ? link("ticket", "/ticket/" + mine, "manage") : ""}</div>${art}</section><div class="steps">${["scan", "track", "return"].map((a, i) => `<div><b>0${i + 1}</b>${t(a)}</div>`).join("")}</div>`,
   );
 }
 function create() {
@@ -151,6 +154,15 @@ const strip = (s: View, moved: boolean, staff = false) =>
   `<div class="strip"><strong>${t("up")}</strong><div class="${moved ? "advance" : ""}" dir="ltr">${s.line.map((n) => (staff ? `<button data-action="remove" data-n="${n}" aria-label="${t("remove")} ${num(n)}">${num(n)} <span aria-hidden="true">×</span></button>` : "<b>" + num(n) + "</b>")).join("") || t("empty")}</div></div>`;
 function room(s: View, moved: boolean) {
   return `<div class="room"><section><h1>${s.open ? (s.paused ? t("paused") : t("now")) : t("closed")}</h1><div class="calls ${s.slots.length > 2 ? "many" : ""}" aria-live="assertive">${s.slots.map((n, i) => `<div class="paper ${moved && n && current?.slots[i] !== n ? "burst" : ""}"><span>${t("desk")} ${i + 1}</span><b dir="ltr">${num(n)}</b></div>`).join("")}</div>${strip(s, moved)}</section><section class="qr"><h2>${t("poster")}</h2><canvas data-qr="${url("join")}#${s.scan}"></canvas><div>${t("code")} <b dir="ltr">${s.code}</b></div>${sound()}</section></div>`;
+}
+function bell() {
+  const state = alerts(token);
+  if (state === "on") return `<p class="told">${t("notified")}</p>${sound()}`;
+  return (
+    (state === "off" || state === "iphone"
+      ? button("notify", "primary") + `<p>${t("keep")}</p>`
+      : `<p>${t(state === "blocked" ? "blocked" : "noalert")}</p>`) + sound()
+  );
 }
 function ticket(s: View) {
   const called = s.state === "called",
@@ -164,14 +176,14 @@ function ticket(s: View) {
         : s.state;
   return `<section class="ticket"><div class="paper ${called ? "called" : ""} ${called && current?.state !== "called" ? "burst" : ""}"><h1 aria-live="assertive">${t(label)}</h1><b class="number" dir="ltr">${num(s.n)}</b>
 ${waiting ? `<div class="stats"><div>${t("ahead")}<strong>${s.ahead}</strong></div><div>${t("wait")}<strong>${s.paused ? t("paused") : "<bdi>" + (s.range?.join("–") ?? "—") + "</bdi> " + t("min")}</strong>${!s.paused && s.learning ? t("learning") : ""}</div></div>` : called ? `<h2>${t("desk")} ${s.desk}</h2>` : ""}</div>
-${waiting || called ? `<p>${t("keep")}</p>${sound()}` : ""}
+${waiting || called || s.rejoin ? bell() : ""}
 ${waiting ? button("pass", "", !s.pass) + button("cancel", "plain") : s.rejoin ? button("rejoin", "primary") : !called && s.open ? link("again", url("join"), "primary") : ""}</section>`;
 }
 function deskView(s: View, moved: boolean) {
   return `<div class="desk"><section><div class="row"><label>${t("desk")} <select id="desk">${s.slots.map((_, i) => `<option ${i + 1 === desk ? "selected" : ""}>${i + 1}</option>`).join("")}</select></label><div>${t("code")} <b dir="ltr" id="code">${s.code}</b></div></div>
 <div class="counter" aria-live="polite">${t(s.open ? (s.paused ? "paused" : "now") : "closed")}<strong dir="ltr">${num(s.slots[desk - 1])}</strong></div>
 ${s.open ? button("next", "big", s.paused || (!s.total && !s.slots[desk - 1])) + `<div class="actions">${button("absent", "", s.paused || !s.slots[desk - 1])}${button("add")}${button(s.paused ? "resume" : "pause")}${button("undo", "", !s.undo)}</div>` : button("open", "big")}</section>
-<section><h2>${t("waiting")} · ${s.total}</h2>${strip(s, moved, true)}<div class="tools">${link("owner", url("owner"))}${button("print")}${button("connect")}${button("pair")}${s.paired ? button("unpair") : ""}${button("logout")}${s.open ? button("close", "plain") : ""}</div>
+<section><h2>${t("waiting")} · ${s.total}</h2>${strip(s, moved, true)}<div class="tools">${link("owner", url("owner"))}${button("how")}${button("print")}${button("connect")}${button("pair")}${s.paired ? button("unpair") : ""}${button("logout")}${s.open ? button("close", "plain") : ""}</div>
 ${pair && s.paired && pairVersion === s.roomVersion ? `<a class="private" href="${pair}" target="_blank" rel="noreferrer">${pair}</a>` : ""}</section></div>${poster(key)}
 ${walk ? `<dialog open><h2>${t("walk")}</h2><strong class="number">A${walk}</strong>${button("dismiss")}</dialog>` : ""}`;
 }
@@ -216,8 +228,10 @@ function render(s: View) {
       (s.state === "waiting" && s.ahead === 2 && current.ahead !== 2))
   )
     notify(true);
-  if (role === "ticket" && ["waiting", "called"].includes(s.state))
+  if (role === "ticket" && ["waiting", "called"].includes(s.state)) {
     save("ticket", token);
+    localStorage.mine = key;
+  }
   const title = '<div class="shop" dir="auto">' + escape(s.name) + "</div>";
   if (role === "join") {
     if (!s.open || current?.open !== s.open)
@@ -238,6 +252,7 @@ function render(s: View) {
               ? owner(s)
               : ticket(s)),
     );
+  if (role === "desk" && !current && !localStorage.tour) tour();
   current = s;
 }
 main.onchange = (e) => {
@@ -317,6 +332,19 @@ main.onclick = (e) => {
     }
     return;
   }
+  if (a === "how") {
+    tour();
+    return;
+  }
+  if (a === "notify") {
+    if (alerts(token) === "iphone") iphoneSteps();
+    else
+      void run(async () => {
+        await enable(key, token, current!.name);
+        render(current!);
+      });
+    return;
+  }
   if (a === "dismiss") {
     walk = 0;
     render(current!);
@@ -356,6 +384,27 @@ main.onclick = (e) => {
   });
 };
 document.body.className = role;
+// An iPhone keeps the open page as the icon's address. Other phones start at
+// the home page, which sends people to their own desk or ticket.
+const inShop = ["desk", "ticket", "owner"].includes(role);
+document.head.insertAdjacentHTML(
+  "beforeend",
+  `<link rel="manifest" href="/${iphone && inShop ? "page" : "app"}.webmanifest">`,
+);
+const installer = document.querySelector<HTMLElement>("#install")!;
+function offer(ask: () => void) {
+  if (standalone || (role && !inShop)) return;
+  installer.innerHTML = `<button>${t("install")}</button>`;
+  installer.onclick = ask;
+}
+if (iphone) offer(iphoneSteps);
+window.addEventListener("beforeinstallprompt", (e) => {
+  e.preventDefault();
+  offer(() => void (e as Event & { prompt(): Promise<void> }).prompt());
+});
+window.addEventListener("appinstalled", () => (installer.innerHTML = ""));
+if (role === "" && location.search === "?app" && (last || mine))
+  location.replace(last ? "/desk/" + last : "/ticket/" + mine);
 if (role === "create") create();
 else if (role === "tv") {
   if (localStorage.tv) location.replace(localStorage.tv);
