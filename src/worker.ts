@@ -1,3 +1,5 @@
+import { predict, samples } from "./eta";
+import { clock } from "./queue";
 import {
   apply,
   empty,
@@ -86,6 +88,8 @@ type Shop = {
   room?: string;
   undo?: { q: Queue; until: number };
   history: Ticket[];
+  ranges?: number[][];
+  learning?: boolean;
 };
 type Peer = { role: string; auth: string };
 const day = 86400000;
@@ -102,7 +106,7 @@ const deskActions = [
 export class ShopQueue {
   constructor(private ctx: DurableObjectState) {
     ctx.storage.sql.exec(
-      "CREATE TABLE IF NOT EXISTS data(k TEXT PRIMARY KEY,v TEXT,expires INTEGER)",
+      "CREATE TABLE IF NOT EXISTS data(k TEXT PRIMARY KEY,v TEXT,expires INTEGER); CREATE INDEX IF NOT EXISTS expiry ON data(expires);CREATE TABLE IF NOT EXISTS timings(at INTEGER,v TEXT);CREATE INDEX IF NOT EXISTS arrival ON timings(at)",
     );
   }
   read<T>(key: string): T | undefined {
@@ -325,12 +329,23 @@ export class ShopQueue {
             );
             if (a.action === "close") {
               delete s.undo;
-              s.history.push(
-                ...Object.values(q.tickets).map(
-                  ({ arrival, start, ended, called, state, range }) =>
-                    ({ arrival, start, ended, called, state, range }) as Ticket,
-                ),
-              );
+              for (const {
+                arrival,
+                start,
+                ended,
+                called,
+                state,
+                range,
+              } of Object.values(q.tickets)) {
+                const record = { arrival, start, ended, called, state, range };
+                this.ctx.storage.sql.exec(
+                  "INSERT INTO timings VALUES(?,?)",
+                  arrival,
+                  JSON.stringify(record),
+                );
+                if (state === "done") s.history.push(record as Ticket);
+              }
+              s.history = s.history.slice(-100);
               s.q = empty(q.slots.length, q.day);
             }
           }
@@ -350,11 +365,29 @@ export class ShopQueue {
       );
     }
     this.prune(s, now);
+    this.forecast(s, now);
     this.write("shop", s);
     this.write(receipt, true, now + 90 * day);
     if (login || s.sessions[session] > now)
       Object.assign(out, this.view(s, { role: "desk", auth: session }, now));
     return { s, response: Response.json(out, { headers }) };
+  }
+  forecast(s: Shop, now: number) {
+    const q = s.q;
+    const history = samples([...s.history, ...Object.values(q.tickets)]);
+    s.learning = history.length < 20;
+    s.ranges = q.paused
+      ? []
+      : predict(
+          history,
+          s.minutes,
+          q.slots.map((n) =>
+            n ? (clock(q, now) - q.tickets[n].called!) / 60000 : null,
+          ),
+          q.line.length,
+        );
+    if (!q.paused)
+      q.line.forEach((n, i) => (q.tickets[n].range ??= s.ranges![i]));
   }
   prune(s: Shop, now: number) {
     s.history = s.history.filter((t) => t.arrival > now - 90 * day);
@@ -377,6 +410,8 @@ export class ShopQueue {
       const ahead = q.line.indexOf(t.n);
       return {
         ...base,
+        range: s.ranges?.[ahead],
+        learning: s.learning,
         n: t.n,
         state: t.state,
         ahead,
@@ -425,16 +460,25 @@ export class ShopQueue {
       .some((w) => ["desk", "room"].includes(w.deserializeAttachment()?.role));
     const next = Math.min(
       live ? (Math.floor(now / period) + 1) * period : now + day,
-      s.history[0]?.arrival + 90 * day || Infinity,
+      Number(
+        this.ctx.storage.sql.exec("SELECT min(at) AS oldest FROM timings").one()
+          .oldest || now,
+      ) +
+        90 * day,
     );
     void this.ctx.storage.setAlarm(Math.max(next, now + 1));
   }
   alarm() {
     const now = Date.now();
+    this.ctx.storage.sql.exec(
+      "DELETE FROM timings WHERE at<=?",
+      now - 90 * day,
+    );
     this.ctx.storage.sql.exec("DELETE FROM data WHERE expires<=?", now);
     const s = this.read<Shop>("shop");
     if (s) {
       this.prune(s, now);
+      this.forecast(s, now);
       this.write("shop", s);
       this.broadcast(s);
       this.schedule(s);
