@@ -1,31 +1,108 @@
-import { apply, empty, check, type Queue, type Action } from "./queue";
+import {
+  apply,
+  empty,
+  check,
+  active,
+  type Queue,
+  type Action,
+  type Ticket,
+} from "./queue";
+import { hash, secret, pin, verify, derive, period, code } from "./security";
 type Env = { SHOPS: DurableObjectNamespace; ASSETS: Fetcher };
+const fail = (error: string, status = 400) =>
+  Response.json({ error }, { status });
 export default {
   async fetch(req: Request, env: Env) {
     const url = new URL(req.url);
     if (!url.pathname.startsWith("/api/")) {
-      const res = await env.ASSETS.fetch(req).then(
-        (r) => new Response(r.body, r),
-      );
+      const r = await env.ASSETS.fetch(req),
+        res = new Response(r.body, r);
       res.headers.set(
         "Content-Security-Policy",
-        "default-src 'self'; connect-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+        "default-src 'self'; connect-src 'self' " +
+          url.origin.replace(/^http/, "ws") +
+          "; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
       );
       res.headers.set("Referrer-Policy", "no-referrer");
+      res.headers.set("X-Content-Type-Options", "nosniff");
       return res;
     }
-    if (req.headers.get("Origin") !== url.origin)
-      return new Response(null, { status: 403 });
+    if (req.headers.get("Origin") !== url.origin) return fail("denied", 403);
     const key = url.pathname.slice(5);
-    if (!/^[a-f0-9]{32}$/.test(key)) return new Response(null, { status: 404 });
-    return env.SHOPS.get(env.SHOPS.idFromName(key)).fetch(req);
+    if (!/^[a-f0-9]{32}$/.test(key)) return fail("missing", 404);
+    const stub = (name: string) => env.SHOPS.get(env.SHOPS.idFromName(name));
+    if (req.method === "POST") {
+      if (
+        req.headers.get("content-type") !== "application/json" ||
+        Number(req.headers.get("Content-Length") ?? 9999) > 2048
+      )
+        return fail("invalid");
+      const a = await req
+        .clone()
+        .json<Cmd>()
+        .catch(() => null);
+      if (
+        !a ||
+        typeof a.action !== "string" ||
+        !uuid.test(a.id) ||
+        typeof a.id !== "string"
+      )
+        return fail("invalid");
+      if (a.action === "create") {
+        const res = await stub(
+          "limit-" + hash(req.headers.get("CF-Connecting-IP") || "local"),
+        ).fetch("https://internal/limit", { method: "POST" });
+        if (!res.ok) return res;
+      }
+    } else if (req.headers.get("Upgrade") !== "websocket")
+      return fail("invalid");
+    return stub(key).fetch(req);
   },
 };
-type Shop = { name: string; q: Queue };
+const uuid =
+  /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+const valid = (s: unknown): s is string =>
+  typeof s === "string" && /^[0-9a-f]{64}$/.test(s);
+type Cmd = Action & {
+  id: string;
+  name: string;
+  type: string;
+  count: number;
+  minutes: number;
+  credential: string;
+  code: string;
+  day: number;
+};
+type Shop = {
+  name: string;
+  type: string;
+  minutes: number;
+  q: Queue;
+  key: string;
+  salt: string;
+  pin: string;
+  recovery: string;
+  sessions: Record<string, number>;
+  room?: string;
+  undo?: { q: Queue; until: number };
+  history: Ticket[];
+};
+type Peer = { role: string; auth: string };
+const day = 86400000;
+const deskActions = [
+  "open",
+  "close",
+  "pause",
+  "resume",
+  "next",
+  "absent",
+  "add",
+  "undo",
+];
 export class ShopQueue {
   constructor(private ctx: DurableObjectState) {
     ctx.storage.sql.exec(
-      "CREATE TABLE IF NOT EXISTS data(k TEXT PRIMARY KEY,v TEXT)",
+      "CREATE TABLE IF NOT EXISTS data(k TEXT PRIMARY KEY,v TEXT,expires INTEGER)",
     );
   }
   read<T>(key: string): T | undefined {
@@ -34,42 +111,333 @@ export class ShopQueue {
       .toArray()[0];
     return row && JSON.parse(String(row.v));
   }
-  write(key: string, value: unknown) {
+  write(key: string, value: unknown, expires: number | null = null) {
     this.ctx.storage.sql.exec(
-      "INSERT OR REPLACE INTO data VALUES(?,?)",
+      "INSERT OR REPLACE INTO data VALUES(?,?,?)",
       key,
       JSON.stringify(value),
+      expires,
     );
+  }
+  limit(key: string, max: number, span: number, now: number) {
+    const k = key + ":" + Math.floor(now / span);
+    const count = this.read<number>(k) || 0;
+    if (count >= max) return false;
+    this.write(k, count + 1, now + span);
+    return true;
   }
   async fetch(req: Request) {
     try {
+      if (req.url === "https://internal/limit") {
+        const ok = this.limit("create", 8, 3600000, Date.now());
+        await this.ctx.storage.setAlarm(Date.now() + 7200000);
+        return ok ? Response.json({}) : fail("limited", 429);
+      }
+      const session = hash(
+        req.headers
+          .get("cookie")
+          ?.match(/(?:^|; )desk=([a-f0-9]{64})(?:;|$)/)?.[1] || "",
+      );
       if (req.headers.get("Upgrade") === "websocket") {
         const s = this.read<Shop>("shop");
-        check(s);
+        check(s, "missing");
+        const [role, token] =
+          req.headers.get("Sec-WebSocket-Protocol")?.split(/, */) || [];
+        check(["desk", "room", "ticket", "join", "owner"].includes(role));
+        const peer = {
+          role,
+          auth:
+            role === "room" || role === "ticket"
+              ? hash(valid(token) ? token : "")
+              : session,
+        };
         const [client, ws] = Object.values(new WebSocketPair());
         this.ctx.acceptWebSocket(ws);
-        ws.send(JSON.stringify(s));
-        return new Response(null, { status: 101, webSocket: client });
+        ws.serializeAttachment(peer);
+        this.send(ws, s, Date.now());
+        if (
+          ["desk", "room"].includes(role) &&
+          this.allowed(s, peer, Date.now())
+        )
+          this.schedule(s);
+        return new Response(null, {
+          status: 101,
+          webSocket: client,
+          headers: { "Sec-WebSocket-Protocol": role },
+        });
       }
-      const a = await req.json<
-        Action & { id: string; name: string; count: number }
-      >();
-      check(typeof a.id === "string");
-      const s = this.ctx.storage.transactionSync(() => {
-        let shop = this.read<Shop>("shop");
-        if (this.read(a.id)) return shop;
-        if (!shop) {
-          check(a.action === "create" && a.count >= 1 && a.count <= 5);
-          shop = { name: a.name, q: empty(a.count) };
-        } else apply(shop.q, a, Date.now());
-        this.write("shop", shop);
-        this.write(a.id, true);
-        return shop;
-      });
-      for (const ws of this.ctx.getWebSockets()) ws.send(JSON.stringify(s));
-      return Response.json(s);
+      const a = await req.json<Cmd>(),
+        now = Date.now();
+      const shop = this.read<Shop>("shop");
+      if (a.action === "login" && shop && !this.limit("login", 6, period, now))
+        return fail("limited", 429);
+      if (a.action === "join") {
+        check(shop && valid(a.browser));
+        if (
+          !this.limit("join" + hash(a.browser), 6, period, now) ||
+          !this.limit("total", 300, period, now)
+        )
+          return fail("limited", 429);
+      }
+      const result = this.ctx.storage.transactionSync(() =>
+        this.command(a, shop, session, now, new URL(req.url).pathname),
+      );
+      if (result.s) {
+        this.broadcast(result.s);
+        this.schedule(result.s);
+      }
+      return result.response;
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "invalid";
+      return fail(
+        [
+          "missing",
+          "denied",
+          "active",
+          "stale",
+          "expired",
+          "full",
+          "paused",
+          "closed",
+          "wrong",
+          "duplicate",
+        ].includes(msg)
+          ? msg
+          : "invalid",
+      );
+    }
+  }
+  command(
+    a: Cmd,
+    s: Shop | undefined,
+    session: string,
+    now: number,
+    path: string,
+  ): { s?: Shop; response: Response } {
+    const out: Record<string, unknown> = {},
+      headers = new Headers({ "Cache-Control": "no-store" });
+    const receipt = "cmd" + a.id;
+    if (this.read(receipt))
+      return { response: Response.json({ duplicate: true }) };
+    let login = false;
+    if (!s) {
+      check(a.action === "create", "missing");
+      check(
+        typeof a.name === "string" &&
+          a.name.trim() &&
+          a.name.length <= 60 &&
+          !/[\x00-\x1f\u202a-\u202e\u2066-\u2069]/.test(a.name),
+      );
+      check(
+        ["barber", "clinic", "office", "other"].includes(a.type) &&
+          Number.isInteger(a.minutes) &&
+          a.minutes >= 1 &&
+          a.minutes <= 180 &&
+          Number.isInteger(a.count) &&
+          a.count >= 1 &&
+          a.count <= 5,
+      );
+      const password = pin(),
+        recovery = secret().slice(0, 32),
+        salt = secret();
+      s = {
+        name: a.name.trim(),
+        minutes: a.minutes,
+        type: a.type,
+        q: empty(a.count),
+        key: secret(),
+        salt,
+        pin: derive(password, salt),
+        recovery: derive(recovery, salt),
+        sessions: {},
+        history: [],
+      };
+      Object.assign(out, { pin: password, recovery });
+      login = true;
+    } else if (a.action === "login") {
+      check(
+        typeof a.credential === "string" &&
+          /^(\d{6}|[a-f0-9]{32})$/.test(a.credential),
+        "wrong",
+      );
+      const recovery = a.credential.length === 32;
+      check(
+        verify(a.credential, s.salt, recovery ? s.recovery : s.pin),
+        "wrong",
+      );
+      if (recovery) {
+        const password = pin(),
+          backup = secret().slice(0, 32);
+        s.sessions = {};
+        delete s.room;
+        s.salt = secret();
+        s.pin = derive(password, s.salt);
+        s.recovery = derive(backup, s.salt);
+        Object.assign(out, { pin: password, recovery: backup });
+      }
+      login = true;
+    } else {
+      const q = s.q;
+      if (["join", "pass", "cancel", "rejoin"].includes(a.action)) {
+        check(valid(a.token), "denied");
+        const token = hash(a.token);
+        if (a.action === "join") {
+          check(
+            typeof a.code === "string" &&
+              [code(s.key, now), code(s.key, now - period)].includes(a.code),
+            "expired",
+          );
+          check(
+            valid(a.browser) &&
+              !Object.values(q.tickets).some((t) => t.token === token),
+          );
+          apply(q, { action: "join", token, browser: hash(a.browser) }, now);
+        } else {
+          const ticket = Object.values(q.tickets).find(
+            (t) => t.token === token,
+          );
+          check(ticket, "denied");
+          apply(q, { action: a.action, n: ticket.n }, now);
+        }
+        delete s.undo;
+      } else {
+        check(s.sessions[session] > now, "denied");
+        if (a.action === "pair") {
+          const token = secret();
+          s.room = hash(token);
+          out.room = token;
+        } else if (a.action === "unpair") delete s.room;
+        else if (a.action === "logout") s.sessions = {};
+        else {
+          check(deskActions.includes(a.action) && a.day === q.day, "stale");
+          if (a.action === "undo") {
+            check(s.undo && s.undo.until >= now, "stale");
+            const prior = s.undo.q;
+            if (prior.open) prior.serial = q.serial;
+            s.q = prior;
+            delete s.undo;
+          } else {
+            s.undo = { q: structuredClone(q), until: now + 120000 };
+            out.number = apply(
+              q,
+              { action: a.action, desk: a.desk, current: a.current },
+              now,
+            );
+            if (a.action === "close") {
+              delete s.undo;
+              s.history.push(
+                ...Object.values(q.tickets).map(
+                  ({ arrival, start, ended, called, state, range }) =>
+                    ({ arrival, start, ended, called, state, range }) as Ticket,
+                ),
+              );
+              s.q = empty(q.slots.length, q.day);
+            }
+          }
+        }
+      }
+    }
+    if (login) {
+      const value = secret();
+      s.sessions[hash(value)] = now + 7 * day;
+      headers.set(
+        "Set-Cookie",
+        "desk=" +
+          value +
+          "; Path=" +
+          path +
+          "; HttpOnly; Secure; SameSite=Strict; Max-Age=604800",
+      );
+    }
+    this.prune(s, now);
+    this.write("shop", s);
+    this.write(receipt, true, now + 90 * day);
+    if (login || s.sessions[session] > now)
+      Object.assign(out, this.view(s, { role: "desk", auth: session }, now));
+    return { s, response: Response.json(out, { headers }) };
+  }
+  prune(s: Shop, now: number) {
+    s.history = s.history.filter((t) => t.arrival > now - 90 * day);
+    for (const [k, v] of Object.entries(s.sessions))
+      if (v <= now) delete s.sessions[k];
+    if (s.undo && s.undo.until < now) delete s.undo;
+  }
+  allowed(s: Shop, p: Peer, now: number) {
+    return p.role === "room"
+      ? s.room === p.auth
+      : p.role === "join" || p.role === "ticket" || s.sessions[p.auth] > now;
+  }
+  view(s: Shop, p: Peer, now: number) {
+    const { q, name } = s;
+    const base = { name, open: q.open, paused: !!q.paused };
+    if (p.role === "join") return base;
+    if (p.role === "ticket") {
+      const t = Object.values(q.tickets).find((x) => x.token === p.auth);
+      if (!t) return { ...base, state: "closed" };
+      const ahead = q.line.indexOf(t.n);
+      return {
+        ...base,
+        n: t.n,
+        state: t.state,
+        ahead,
+        desk: q.slots.indexOf(t.n) + 1,
+        pass: ahead >= 0 && ahead < q.line.length - 1 && t.passes < 2,
+        rejoin:
+          t.state === "no_show" && !t.rejoined && now - t.missedAt! <= 1800000,
+      };
+    }
+    const display = {
+      ...base,
+      slots: q.slots,
+      line: q.line.slice(0, 5),
+      code: code(s.key, now),
+    };
+    if (p.role === "room") return display;
+    return {
+      ...display,
+      day: q.day,
+      total: q.line.length,
+      undo: !!s.undo && s.undo.until >= now,
+      paired: !!s.room,
+    };
+  }
+  send(ws: WebSocket, s: Shop, now: number) {
+    try {
+      const peer = ws.deserializeAttachment() as Peer;
+      if (!this.allowed(s, peer, now)) {
+        ws.send(JSON.stringify({ error: "denied" }));
+        ws.close(4003);
+        return;
+      }
+      ws.send(JSON.stringify(this.view(s, peer, now)));
     } catch {
-      return Response.json({ error: "invalid" }, { status: 400 });
+      ws.close(1011);
+    }
+  }
+  broadcast(s: Shop) {
+    const now = Date.now();
+    for (const ws of this.ctx.getWebSockets()) this.send(ws, s, now);
+  }
+  schedule(s: Shop) {
+    const now = Date.now();
+    const live = this.ctx
+      .getWebSockets()
+      .some((w) => ["desk", "room"].includes(w.deserializeAttachment()?.role));
+    const next = Math.min(
+      live ? (Math.floor(now / period) + 1) * period : now + day,
+      s.history[0]?.arrival + 90 * day || Infinity,
+    );
+    void this.ctx.storage.setAlarm(Math.max(next, now + 1));
+  }
+  alarm() {
+    const now = Date.now();
+    this.ctx.storage.sql.exec("DELETE FROM data WHERE expires<=?", now);
+    const s = this.read<Shop>("shop");
+    if (s) {
+      this.prune(s, now);
+      this.write("shop", s);
+      this.broadcast(s);
+      this.schedule(s);
     }
   }
   webSocketMessage(ws: WebSocket) {
